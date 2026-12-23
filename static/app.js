@@ -1,0 +1,1335 @@
+(() => {
+  "use strict";
+
+  const EARTH_RADIUS_NM = 3440.065;
+  const NM_TO_KM = 1.852;
+  const FT_TO_M = 0.3048;
+  const KT_TO_KMH = 1.852;
+
+  const FILTER_ORDER = ["airborne", "all", "commercial", "ga_heli"];
+  const FILTER_LABELS = {
+    airborne: "AIRBORNE",
+    all: "ALL",
+    commercial: "AIRLINE",
+    ga_heli: "GA/HELI",
+  };
+  const LABEL_ORDER = ["auto", "all", "off"];
+
+  const SLIDE_IDS = ["radar", "weather", "space", "network", "unifi", "clock"];
+  const SLIDE_TITLES = {
+    radar: "AIR TRAFFIC",
+    weather: "WEATHER & RAIN",
+    space: "ORBIT & SPACE",
+    network: "PI & NETWORK",
+    unifi: "UNIFI FLEET",
+    clock: "NIGHT CLOCK",
+  };
+
+  const state = {
+    data: null,
+    config: null,
+    presets: [],
+    selectedHex: null,
+    filteredAircraft: [],
+    screenPositions: [],
+    sweepAngle: -Math.PI / 2,
+    lastFrameTs: performance.now(),
+    tiles: new Map(),
+    isFetching: false,
+    pollTimer: null,
+    zoomSaveTimer: null,
+    dpr: window.devicePixelRatio || 1,
+    width: 800,
+    height: 600,
+    radiusPx: 260,
+    cx: 400,
+    cy: 300,
+    activeSlide: "radar",
+    carouselPaused: false,
+    carouselElapsedMs: 0,
+    carouselLastTick: performance.now(),
+    nightOverrideActive: false,
+    lastEmergencyKey: null,
+    radarRafActive: false,
+  };
+
+  const els = {
+    app: document.getElementById("app"),
+    nightDimmer: document.getElementById("night-dimmer"),
+    canvas: document.getElementById("radar-canvas"),
+    statusDot: document.getElementById("status-dot"),
+    stationName: document.getElementById("station-name"),
+    feedStatus: document.getElementById("feed-status"),
+    viewBadge: document.getElementById("view-badge"),
+    statInRange: document.getElementById("stat-in-range"),
+    statAirborne: document.getElementById("stat-airborne"),
+    statClosest: document.getElementById("stat-closest"),
+    statCeiling: document.getElementById("stat-ceiling"),
+    clockLocal: document.getElementById("clock-local"),
+    clockUtc: document.getElementById("clock-utc"),
+    rangeBadge: document.getElementById("range-badge"),
+    coordsBadge: document.getElementById("coords-badge"),
+    emergencyBanner: document.getElementById("emergency-banner"),
+    sideRail: document.getElementById("side-rail"),
+    focusEyebrow: document.getElementById("focus-eyebrow"),
+    focusCallsign: document.getElementById("focus-callsign"),
+    focusSub: document.getElementById("focus-sub"),
+    btnUnpin: document.getElementById("btn-unpin"),
+    focusRoute: document.getElementById("focus-route"),
+    routeOrigCode: document.getElementById("route-orig-code"),
+    routeOrigCity: document.getElementById("route-orig-city"),
+    routeDestCode: document.getElementById("route-dest-code"),
+    routeDestCity: document.getElementById("route-dest-city"),
+    telAlt: document.getElementById("tel-alt"),
+    telVrate: document.getElementById("tel-vrate"),
+    telGs: document.getElementById("tel-gs"),
+    telHdg: document.getElementById("tel-hdg"),
+    telDist: document.getElementById("tel-dist"),
+    telBrg: document.getElementById("tel-brg"),
+    telSquawk: document.getElementById("tel-squawk"),
+    telReg: document.getElementById("tel-reg"),
+    focusMeta: document.getElementById("focus-meta"),
+    listCount: document.getElementById("list-count"),
+    flightList: document.getElementById("flight-list"),
+    btnMap: document.getElementById("btn-map"),
+    btnSweep: document.getElementById("btn-sweep"),
+    btnTrails: document.getElementById("btn-trails"),
+    btnLabels: document.getElementById("btn-labels"),
+    btnFilter: document.getElementById("btn-filter"),
+    btnPanel: document.getElementById("btn-panel"),
+    btnSettings: document.getElementById("btn-settings"),
+    settingsBackdrop: document.getElementById("settings-backdrop"),
+    settingsForm: document.getElementById("settings-form"),
+    presetSelect: document.getElementById("preset-select"),
+    inputStation: document.getElementById("input-station"),
+    inputLat: document.getElementById("input-lat"),
+    inputLon: document.getElementById("input-lon"),
+    inputRadius: document.getElementById("input-radius"),
+    inputPoll: document.getElementById("input-poll"),
+    inputUnits: document.getElementById("input-units"),
+    inputWxName: document.getElementById("input-wx-name"),
+    inputWxLat: document.getElementById("input-wx-lat"),
+    inputWxLon: document.getElementById("input-wx-lon"),
+    chkCarEnabled: document.getElementById("chk-car-enabled"),
+    inputCarInterval: document.getElementById("input-car-interval"),
+    chkEmergency: document.getElementById("chk-emergency"),
+    chkNightSched: document.getElementById("chk-night-sched"),
+    inputNightStart: document.getElementById("input-night-start"),
+    inputNightEnd: document.getElementById("input-night-end"),
+    inputNightBright: document.getElementById("input-night-bright"),
+    nightBrightVal: document.getElementById("night-bright-val"),
+    chkUnifiEnabled: document.getElementById("chk-unifi-enabled"),
+    inputUnifiUrl: document.getElementById("input-unifi-url"),
+    inputUnifiSite: document.getElementById("input-unifi-site"),
+    inputUnifiKey: document.getElementById("input-unifi-key"),
+    unifiKeyHint: document.getElementById("unifi-key-hint"),
+    chkUnifiSsl: document.getElementById("chk-unifi-ssl"),
+    settingsError: document.getElementById("settings-error"),
+    settingsHost: document.getElementById("settings-host"),
+    btnCloseSettings: document.getElementById("btn-close-settings"),
+    btnFullscreen: document.getElementById("btn-fullscreen"),
+    rangeButtons: Array.from(document.querySelectorAll("[data-range]")),
+    slides: Array.from(document.querySelectorAll(".slide")),
+    dockPills: Array.from(document.querySelectorAll(".dock-pill")),
+    dockProgressFill: document.getElementById("dock-progress-fill"),
+    dockCountdown: document.getElementById("dock-countdown"),
+    btnPrevSlide: document.getElementById("btn-prev-slide"),
+    btnPlayPause: document.getElementById("btn-play-pause"),
+    btnNextSlide: document.getElementById("btn-next-slide"),
+    tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
+    tabPanes: Array.from(document.querySelectorAll(".tab-pane")),
+  };
+
+  const ctx = els.canvas.getContext("2d");
+
+  // Expose minimal shared hub so panels.js stays decoupled and clean.
+  const hub = {
+    getConfig: () => state.config,
+    getRadarState: () => state.data,
+    getActiveSlide: () => state.activeSlide,
+    getTileImage,
+    latLonToMercator,
+    toRad,
+    toDeg,
+    onSlideChangeCallbacks: [],
+    onConfigChangeCallbacks: [],
+  };
+  window.RadarHub = hub;
+
+  /* ---------- Projection & Formatting Helpers ---------- */
+  function toRad(deg) { return (deg * Math.PI) / 180; }
+  function toDeg(rad) { return (rad * 180) / Math.PI; }
+
+  function latLonToMercator(lat, lon, z) {
+    const clamped = Math.max(-85.0511, Math.min(85.0511, lat));
+    const n = Math.pow(2, z);
+    const x = ((lon + 180) / 360) * n * 256;
+    const rad = toRad(clamped);
+    const y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n * 256;
+    return { x, y };
+  }
+
+  function chooseMapZoom(radiusNm, radiusPx, centerLat) {
+    const cosLat = Math.max(0.25, Math.cos(toRad(centerLat)));
+    const nmPerPx = radiusNm / Math.max(120, radiusPx);
+    const metersPerPx = nmPerPx * 1852;
+    const z = Math.log2((156543.03392 * cosLat) / metersPerPx);
+    return Math.max(5, Math.min(12, Math.round(z)));
+  }
+
+  function projectToCanvas(lat, lon, cfg) {
+    const cZoom = state.mapZoom || chooseMapZoom(cfg.radius_nm, state.radiusPx, cfg.lat);
+    const c = latLonToMercator(cfg.lat, cfg.lon, cZoom);
+    const p = latLonToMercator(lat, lon, cZoom);
+    const scale = state.pxPerWorldPx || 1;
+    return {
+      x: state.cx + (p.x - c.x) * scale,
+      y: state.cy + (p.y - c.y) * scale,
+    };
+  }
+
+  function updateProjectionScale() {
+    if (!state.config) return;
+    const cfg = state.config;
+    const z = chooseMapZoom(cfg.radius_nm, state.radiusPx, cfg.lat);
+    const cosLat = Math.max(0.25, Math.cos(toRad(cfg.lat)));
+    const worldMetersPerPx = (156543.03392 * cosLat) / Math.pow(2, z);
+    const targetMetersPerPx = (cfg.radius_nm * 1852) / Math.max(100, state.radiusPx);
+    state.mapZoom = z;
+    state.pxPerWorldPx = worldMetersPerPx / targetMetersPerPx;
+  }
+
+  function deadReckon(ac, nowSec) {
+    if (ac.on_ground || ac.gs_kt == null || ac.track == null || ac.gs_kt < 15) {
+      return { lat: ac.lat, lon: ac.lon };
+    }
+    const elapsed = Math.max(0, Math.min(18, nowSec - (ac.source_ts || nowSec)));
+    if (elapsed < 0.05) return { lat: ac.lat, lon: ac.lon };
+    const distNm = (ac.gs_kt / 3600) * elapsed;
+    const dRad = distNm / EARTH_RADIUS_NM;
+    const brg = toRad(ac.track);
+    const lat1 = toRad(ac.lat);
+    const lon1 = toRad(ac.lon);
+    const lat2 = Math.asin(Math.sin(lat1) * Math.cos(dRad) + Math.cos(lat1) * Math.sin(dRad) * Math.cos(brg));
+    const lon2 = lon1 + Math.atan2(Math.sin(brg) * Math.sin(dRad) * Math.cos(lat1), Math.cos(dRad) - Math.sin(lat1) * Math.sin(lat2));
+    return { lat: toDeg(lat2), lon: toDeg(lon2) };
+  }
+
+  function altitudeColor(ac) {
+    if (ac.is_emergency) return "#ef4444";
+    if (ac.on_ground || ac.alt_ft == null || ac.alt_ft < 1500) return "#fb923c";
+    if (ac.alt_ft < 8000) return "#facc15";
+    if (ac.alt_ft < 18000) return "#34d399";
+    if (ac.alt_ft < 30000) return "#22d3ee";
+    return "#60a5fa";
+  }
+
+  function cardinal(deg) {
+    const dirs = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+    return dirs[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+  }
+
+  function displayLabel(ac) { return ac.callsign || ac.reg || ac.hex.toUpperCase(); }
+
+  function fmtAlt(ft, onGround, units) {
+    if (onGround) return "GND";
+    if (ft == null) return "—";
+    if (units === "metric") return `${Math.round(ft * FT_TO_M).toLocaleString()} m`;
+    return `${Math.round(ft).toLocaleString()} ft`;
+  }
+
+  function fmtShortAlt(ac, units) {
+    if (ac.on_ground) return "GND";
+    if (ac.alt_ft == null) return "---";
+    if (units === "metric") {
+      const m = Math.round(ac.alt_ft * FT_TO_M);
+      return m >= 1000 ? `${(m / 1000).toFixed(1)}km` : `${m}m`;
+    }
+    if (ac.alt_ft >= 18000) return `FL${String(Math.round(ac.alt_ft / 100)).padStart(3, "0")}`;
+    return `${Math.round(ac.alt_ft).toLocaleString()}`;
+  }
+
+  function fmtSpeed(kt, units) {
+    if (kt == null) return "—";
+    if (units === "metric") return `${Math.round(kt * KT_TO_KMH)} km/h`;
+    return `${Math.round(kt)} kt`;
+  }
+
+  function fmtDist(nm, units) {
+    if (nm == null) return "—";
+    if (units === "metric") return `${(nm * NM_TO_KM).toFixed(1)} km`;
+    return `${nm.toFixed(1)} NM`;
+  }
+
+  function fmtCoords(lat, lon) {
+    const ns = lat >= 0 ? "N" : "S";
+    const ew = lon >= 0 ? "E" : "W";
+    return `${Math.abs(lat).toFixed(4)}°${ns}  ${Math.abs(lon).toFixed(4)}°${ew}`;
+  }
+
+  function vrateArrow(vrate) {
+    if (vrate == null) return "";
+    if (vrate > 250) return "▲";
+    if (vrate < -250) return "▼";
+    return "—";
+  }
+
+  /* ---------- Tile Cache ---------- */
+  function getTileImage(z, x, y, onLoad) {
+    const key = `${z}/${x}/${y}`;
+    let entry = state.tiles.get(key);
+    if (entry) {
+      if (onLoad && !entry.loaded && !entry.failed) entry.listeners.add(onLoad);
+      return entry;
+    }
+    const img = new Image();
+    const listeners = new Set();
+    if (onLoad) listeners.add(onLoad);
+    entry = { img, loaded: false, failed: false, listeners };
+    img.onload = () => {
+      entry.loaded = true;
+      const cbs = Array.from(entry.listeners);
+      entry.listeners.clear();
+      for (const cb of cbs) { try { cb(); } catch (_e) { /* ignore */ } }
+    };
+    img.onerror = () => {
+      entry.failed = true;
+      entry.listeners.clear();
+    };
+    img.src = `/api/tile/${z}/${x}/${y}.png?v=esri`;
+    if (state.tiles.size > 220) {
+      const oldestKey = state.tiles.keys().next().value;
+      state.tiles.delete(oldestKey);
+    }
+    state.tiles.set(key, entry);
+    return entry;
+  }
+
+  /* ---------- Carousel & Night Schedule ---------- */
+  function parseHHMM(str) {
+    const m = /^(\d{2}):(\d{2})$/.exec(String(str || ""));
+    if (!m) return null;
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
+  function isInNightWindow(car) {
+    if (!car || !car.night_schedule_enabled) return false;
+    const s = parseHHMM(car.night_start);
+    const e = parseHHMM(car.night_end);
+    if (s == null || e == null || s === e) return false;
+    const now = new Date();
+    const cur = now.getHours() * 60 + now.getMinutes();
+    if (s < e) return cur >= s && cur < e;
+    return cur >= s || cur < e;
+  }
+
+  function getRotationScreens() {
+    const car = state.config && state.config.carousel;
+    if (car && Array.isArray(car.screens) && car.screens.length > 0) {
+      return car.screens.filter((id) => SLIDE_IDS.includes(id));
+    }
+    return SLIDE_IDS.slice();
+  }
+
+  function applyNightDimmer() {
+    const car = state.config && state.config.carousel;
+    const bright = car && car.night_brightness != null ? Number(car.night_brightness) : 45;
+    if (state.activeSlide === "clock") {
+      const opacity = Math.max(0, Math.min(0.85, 1 - bright / 100));
+      els.nightDimmer.style.opacity = opacity.toFixed(2);
+    } else {
+      els.nightDimmer.style.opacity = "0";
+    }
+  }
+
+  function goToSlide(targetId, directionHint) {
+    if (!SLIDE_IDS.includes(targetId)) return;
+    const prevId = state.activeSlide;
+    if (prevId === targetId) {
+      state.carouselElapsedMs = 0;
+      return;
+    }
+    const prevIdx = SLIDE_IDS.indexOf(prevId);
+    const nextIdx = SLIDE_IDS.indexOf(targetId);
+    const dir = directionHint || (nextIdx >= prevIdx ? 1 : -1);
+
+    for (const s of els.slides) {
+      const sid = s.dataset.slide;
+      s.classList.remove("leaving-left", "leaving-right");
+      if (sid === prevId) {
+        s.classList.add(dir > 0 ? "leaving-left" : "leaving-right");
+        s.classList.remove("active");
+      } else if (sid === targetId) {
+        s.classList.add("active");
+      } else {
+        s.classList.remove("active");
+      }
+    }
+
+    state.activeSlide = targetId;
+    state.carouselElapsedMs = 0;
+    els.app.dataset.activeSlide = targetId;
+    els.viewBadge.textContent = SLIDE_TITLES[targetId] || "";
+    syncCarouselDock();
+    applyNightDimmer();
+
+    if (targetId === "radar") {
+      resizeCanvas();
+      startRadarLoop();
+    }
+    for (const cb of hub.onSlideChangeCallbacks) {
+      try { cb(targetId, prevId); } catch (_e) { /* keep carousel resilient */ }
+    }
+  }
+
+  function stepSlide(delta) {
+    const list = getRotationScreens();
+    const pool = list.length ? list : SLIDE_IDS;
+    const idx = pool.indexOf(state.activeSlide);
+    const next = idx === -1 ? 0 : (idx + delta + pool.length) % pool.length;
+    goToSlide(pool[next], delta >= 0 ? 1 : -1);
+  }
+
+  function syncCarouselDock() {
+    const car = (state.config && state.config.carousel) || { enabled: true, interval_sec: 40, screens: SLIDE_IDS };
+    const enabledSet = new Set(car.screens || SLIDE_IDS);
+    for (const p of els.dockPills) {
+      const id = p.dataset.goto;
+      p.classList.toggle("active", id === state.activeSlide);
+      p.classList.toggle("disabled-rot", !enabledSet.has(id));
+    }
+    const running = !!car.enabled && !state.carouselPaused && !state.nightOverrideActive;
+    els.btnPlayPause.textContent = running ? "⏸" : "▶";
+    els.btnPlayPause.title = running ? "Pause rotation (Space)" : "Resume rotation (Space)";
+  }
+
+  function tickCarousel(nowMs) {
+    const dtMs = Math.min(250, Math.max(0, nowMs - state.carouselLastTick));
+    state.carouselLastTick = nowMs;
+    const car = state.config && state.config.carousel;
+    const settingsOpen = !els.settingsBackdrop.classList.contains("hidden");
+
+    if (car) {
+      const nightNow = isInNightWindow(car);
+      if (nightNow && !state.nightOverrideActive) {
+        state.nightOverrideActive = true;
+        if (state.activeSlide !== "clock") goToSlide("clock", 1);
+      } else if (!nightNow && state.nightOverrideActive) {
+        state.nightOverrideActive = false;
+        syncCarouselDock();
+      }
+      applyNightDimmer();
+
+      const intervalMs = Math.max(10, Number(car.interval_sec || 40)) * 1000;
+      const shouldAdvance = car.enabled && !state.carouselPaused && !state.nightOverrideActive && !settingsOpen && (car.screens || []).length > 1;
+      if (shouldAdvance) {
+        state.carouselElapsedMs += dtMs;
+        const pct = Math.min(100, (state.carouselElapsedMs / intervalMs) * 100);
+        els.dockProgressFill.style.width = `${pct.toFixed(1)}%`;
+        const rem = Math.max(0, Math.ceil((intervalMs - state.carouselElapsedMs) / 1000));
+        els.dockCountdown.textContent = `${rem}s`;
+        if (state.carouselElapsedMs >= intervalMs) {
+          stepSlide(1);
+        }
+      } else {
+        els.dockProgressFill.style.width = "0%";
+        els.dockCountdown.textContent = state.nightOverrideActive ? "NIGHT" : "PAUSED";
+      }
+    }
+    requestAnimationFrame(tickCarousel);
+  }
+
+  /* ---------- Radar Canvas Sizing ---------- */
+  function resizeCanvas() {
+    const parent = els.canvas.parentElement;
+    if (!parent) return;
+    const rect = parent.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 40) return;
+    state.dpr = Math.min(2, window.devicePixelRatio || 1);
+    state.width = Math.max(200, Math.floor(rect.width));
+    state.height = Math.max(200, Math.floor(rect.height));
+    els.canvas.width = Math.floor(state.width * state.dpr);
+    els.canvas.height = Math.floor(state.height * state.dpr);
+    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+
+    const topPad = 24;
+    const bottomPad = 50;
+    const sidePad = 20;
+    const availW = Math.max(160, state.width - sidePad * 2);
+    const availH = Math.max(160, state.height - topPad - bottomPad);
+    state.cx = state.width / 2;
+    state.cy = topPad + availH / 2;
+    state.radiusPx = Math.max(85, Math.min(availW, availH) * 0.455);
+    updateProjectionScale();
+  }
+
+  /* ---------- Filtering & Selection ---------- */
+  function applyFilter(list, mode) {
+    if (mode === "all") return list;
+    if (mode === "airborne") return list.filter((ac) => !ac.on_ground);
+    if (mode === "commercial") return list.filter((ac) => ac.is_commercial && !ac.on_ground);
+    if (mode === "ga_heli") return list.filter((ac) => ac.ac_class === "ga" || ac.ac_class === "heli");
+    return list;
+  }
+
+  function getActiveFocusAircraft() {
+    if (!state.data) return null;
+    if (state.selectedHex) {
+      const pinned = state.data.aircraft.find((ac) => ac.hex === state.selectedHex);
+      if (pinned) return { ac: pinned, pinned: true };
+      state.selectedHex = null;
+    }
+    const candidate = state.filteredAircraft.find((ac) => !ac.on_ground) || state.filteredAircraft[0] || null;
+    return candidate ? { ac: candidate, pinned: false } : null;
+  }
+
+  /* ---------- Aircraft Vector Silhouettes ---------- */
+  function drawAircraftIcon(ac, x, y, color, isSelected, isClosest) {
+    const size = isSelected ? 1.25 : 1.0;
+    const hdgRad = toRad((ac.track != null ? ac.track : 0) - 90);
+
+    if (isSelected || isClosest) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, isSelected ? 15 : 13, 0, Math.PI * 2);
+      ctx.strokeStyle = isSelected ? "#22d3ee" : "rgba(52, 211, 153, 0.7)";
+      ctx.lineWidth = isSelected ? 1.8 : 1.2;
+      if (!isSelected) ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (!ac.on_ground && ac.gs_kt != null && ac.track != null && ac.gs_kt > 40) {
+      const vecLen = Math.min(34, Math.max(8, (ac.gs_kt / 450) * 28));
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(hdgRad) * vecLen, y + Math.sin(hdgRad) * vecLen);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(hdgRad + Math.PI / 2);
+    ctx.scale(size, size);
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = isSelected ? 10 : 5;
+
+    if (ac.ac_class === "heli") {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 3.2, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-7.5, -5.5); ctx.lineTo(7.5, 4.5);
+      ctx.moveTo(7.5, -5.5); ctx.lineTo(-7.5, 4.5);
+      ctx.moveTo(0, 5); ctx.lineTo(0, 9.5);
+      ctx.stroke();
+    } else if (ac.ac_class === "heavy") {
+      ctx.beginPath();
+      ctx.moveTo(0, -10.5); ctx.lineTo(1.8, -3.2); ctx.lineTo(11, 2.2); ctx.lineTo(11, 4.2);
+      ctx.lineTo(1.8, 1.4); ctx.lineTo(1.3, 6.8); ctx.lineTo(4.6, 9.2); ctx.lineTo(4.6, 10.6);
+      ctx.lineTo(0, 9.0); ctx.lineTo(-4.6, 10.6); ctx.lineTo(-4.6, 9.2); ctx.lineTo(-1.3, 6.8);
+      ctx.lineTo(-1.8, 1.4); ctx.lineTo(-11, 4.2); ctx.lineTo(-11, 2.2); ctx.lineTo(-1.8, -3.2);
+      ctx.closePath();
+      ctx.fill();
+    } else if (ac.ac_class === "ga") {
+      ctx.beginPath();
+      ctx.moveTo(0, -7.8); ctx.lineTo(1.1, -2.0); ctx.lineTo(8.0, -0.8); ctx.lineTo(8.0, 1.0);
+      ctx.lineTo(1.1, 0.8); ctx.lineTo(0.8, 4.6); ctx.lineTo(3.2, 6.0); ctx.lineTo(3.2, 7.1);
+      ctx.lineTo(0, 6.4); ctx.lineTo(-3.2, 7.1); ctx.lineTo(-3.2, 6.0); ctx.lineTo(-0.8, 4.6);
+      ctx.lineTo(-1.1, 0.8); ctx.lineTo(-8.0, 1.0); ctx.lineTo(-8.0, -0.8); ctx.lineTo(-1.1, -2.0);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(0, -9.0); ctx.lineTo(1.4, -2.6); ctx.lineTo(9.0, 2.0); ctx.lineTo(9.0, 3.6);
+      ctx.lineTo(1.4, 1.2); ctx.lineTo(1.0, 5.6); ctx.lineTo(3.8, 7.6); ctx.lineTo(3.8, 8.9);
+      ctx.lineTo(0, 7.6); ctx.lineTo(-3.8, 8.9); ctx.lineTo(-3.8, 7.6); ctx.lineTo(-1.0, 5.6);
+      ctx.lineTo(-1.4, 1.2); ctx.lineTo(-9.0, 3.6); ctx.lineTo(-9.0, 2.0); ctx.lineTo(-1.4, -2.6);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /* ---------- Radar Render Loop (pauses when off-slide to save Pi CPU) ---------- */
+  function startRadarLoop() {
+    if (state.radarRafActive) return;
+    state.radarRafActive = true;
+    state.lastFrameTs = performance.now();
+    requestAnimationFrame(renderFrame);
+  }
+
+  function renderFrame(ts) {
+    if (state.activeSlide !== "radar") {
+      state.radarRafActive = false;
+      return;
+    }
+
+    const dt = Math.min(0.1, (ts - state.lastFrameTs) / 1000);
+    state.lastFrameTs = ts;
+    state.sweepAngle = (state.sweepAngle + dt * 0.62) % (Math.PI * 2);
+
+    ctx.clearRect(0, 0, state.width, state.height);
+
+    const bgGrad = ctx.createRadialGradient(state.cx, state.cy, state.radiusPx * 0.1, state.cx, state.cy, Math.max(state.width, state.height) * 0.72);
+    bgGrad.addColorStop(0, "#0a1a26");
+    bgGrad.addColorStop(0.65, "#060d13");
+    bgGrad.addColorStop(1, "#030608");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, state.width, state.height);
+
+    if (!state.config || !state.data) {
+      drawIdleGrid();
+      requestAnimationFrame(renderFrame);
+      return;
+    }
+
+    const cfg = state.config;
+    const nowSec = Date.now() / 1000;
+
+    if (cfg.show_map) {
+      const z = state.mapZoom;
+      const scale = state.pxPerWorldPx;
+      const tilePx = 256 * scale;
+      const centerWorld = latLonToMercator(cfg.lat, cfg.lon, z);
+      const maxTile = (1 << z) - 1;
+      const minX = Math.floor((centerWorld.x - state.cx / scale) / 256);
+      const maxX = Math.floor((centerWorld.x + (state.width - state.cx) / scale) / 256);
+      const minY = Math.max(0, Math.floor((centerWorld.y - state.cy / scale) / 256));
+      const maxY = Math.min(maxTile, Math.floor((centerWorld.y + (state.height - state.cy) / scale) / 256));
+
+      ctx.save();
+      ctx.globalAlpha = 0.88;
+      for (let tx = minX; tx <= maxX; tx++) {
+        const wrappedX = ((tx % (maxTile + 1)) + (maxTile + 1)) % (maxTile + 1);
+        for (let ty = minY; ty <= maxY; ty++) {
+          const entry = getTileImage(z, wrappedX, ty);
+          if (entry.loaded) {
+            const dx = state.cx + (tx * 256 - centerWorld.x) * scale;
+            const dy = state.cy + (ty * 256 - centerWorld.y) * scale;
+            ctx.drawImage(entry.img, dx, dy, tilePx + 0.6, tilePx + 0.6);
+          }
+        }
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = "rgba(4, 22, 34, 0.34)";
+      ctx.fillRect(0, 0, state.width, state.height);
+      ctx.restore();
+    }
+
+    drawRadarRings(cfg);
+    if (cfg.show_sweep) drawSweep();
+
+    for (const ap of state.data.airports || []) {
+      const p = projectToCanvas(ap.lat, ap.lon, cfg);
+      if (p.x < -30 || p.x > state.width + 30 || p.y < -30 || p.y > state.height + 30) continue;
+      ctx.save();
+      ctx.strokeStyle = ap.major ? "rgba(34, 211, 238, 0.55)" : "rgba(126, 160, 180, 0.35)";
+      ctx.fillStyle = ap.major ? "rgba(34, 211, 238, 0.14)" : "rgba(126, 160, 180, 0.1)";
+      ctx.lineWidth = 1;
+      const r = ap.major ? 4.5 : 2.8;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = ap.major ? "600 10px ui-monospace, Menlo, monospace" : "500 9px ui-monospace, Menlo, monospace";
+      ctx.fillStyle = ap.major ? "rgba(165, 243, 252, 0.72)" : "rgba(126, 160, 180, 0.5)";
+      ctx.fillText(ap.code, p.x + r + 4, p.y + 3);
+      ctx.restore();
+    }
+
+    const focus = getActiveFocusAircraft();
+    if (focus && focus.ac.route) {
+      const orig = focus.ac.route.origin;
+      const dest = focus.ac.route.destination;
+      const pos = deadReckon(focus.ac, nowSec);
+      const pAc = projectToCanvas(pos.lat, pos.lon, cfg);
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1.4;
+      if (orig && orig.lat != null && orig.lon != null) {
+        const pOrig = projectToCanvas(orig.lat, orig.lon, cfg);
+        ctx.strokeStyle = "rgba(52, 211, 153, 0.42)";
+        ctx.beginPath(); ctx.moveTo(pOrig.x, pOrig.y); ctx.lineTo(pAc.x, pAc.y); ctx.stroke();
+      }
+      if (dest && dest.lat != null && dest.lon != null) {
+        const pDest = projectToCanvas(dest.lat, dest.lon, cfg);
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.52)";
+        ctx.beginPath(); ctx.moveTo(pAc.x, pAc.y); ctx.lineTo(pDest.x, pDest.y); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (cfg.show_trails) {
+      for (const ac of state.filteredAircraft) {
+        const trail = ac.trail;
+        if (!trail || trail.length < 2) continue;
+        const baseColor = altitudeColor(ac);
+        const isSel = focus && focus.ac.hex === ac.hex;
+        ctx.save();
+        ctx.lineWidth = isSel ? 2.2 : 1.3;
+        ctx.lineCap = "round";
+        for (let i = 1; i < trail.length; i++) {
+          const p0 = projectToCanvas(trail[i - 1][0], trail[i - 1][1], cfg);
+          const p1 = projectToCanvas(trail[i][0], trail[i][1], cfg);
+          ctx.strokeStyle = baseColor;
+          ctx.globalAlpha = (i / trail.length) * (isSel ? 0.85 : 0.42);
+          ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    const hitList = [];
+    const labelCandidates = [];
+    const closestHex = focus && !focus.pinned ? focus.ac.hex : null;
+    const selectedHex = focus && focus.pinned ? focus.ac.hex : null;
+
+    for (const ac of state.filteredAircraft) {
+      const pos = deadReckon(ac, nowSec);
+      const p = projectToCanvas(pos.lat, pos.lon, cfg);
+      if (p.x < -40 || p.x > state.width + 40 || p.y < -40 || p.y > state.height + 40) continue;
+      const color = altitudeColor(ac);
+      drawAircraftIcon(ac, p.x, p.y, color, ac.hex === selectedHex, ac.hex === closestHex);
+      hitList.push({ hex: ac.hex, x: p.x, y: p.y });
+      if (cfg.labels_mode !== "off") {
+        labelCandidates.push({
+          ac, x: p.x, y: p.y, color,
+          priority: ac.hex === selectedHex ? 1000 : ac.hex === closestHex ? 500 : ac.is_emergency ? 900 : -ac.dist_nm,
+        });
+      }
+    }
+    state.screenPositions = hitList;
+    if (cfg.labels_mode !== "off") drawLabels(labelCandidates, cfg);
+
+    ctx.save();
+    ctx.strokeStyle = "#22d3ee";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(state.cx - 8, state.cy); ctx.lineTo(state.cx - 3, state.cy);
+    ctx.moveTo(state.cx + 3, state.cy); ctx.lineTo(state.cx + 8, state.cy);
+    ctx.moveTo(state.cx, state.cy - 8); ctx.lineTo(state.cx, state.cy - 3);
+    ctx.moveTo(state.cx, state.cy + 3); ctx.lineTo(state.cx, state.cy + 8);
+    ctx.stroke();
+    ctx.fillStyle = "#22d3ee";
+    ctx.beginPath(); ctx.arc(state.cx, state.cy, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    requestAnimationFrame(renderFrame);
+  }
+
+  function drawIdleGrid() {
+    ctx.save();
+    ctx.strokeStyle = "rgba(34, 211, 238, 0.16)";
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 3; i++) {
+      ctx.beginPath(); ctx.arc(state.cx, state.cy, (state.radiusPx * i) / 3, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawRadarRings(cfg) {
+    const r = state.radiusPx;
+    const rings = cfg.radius_nm <= 20 ? [0.25, 0.5, 0.75, 1] : [0.3333, 0.6666, 1];
+    const unitLabel = cfg.units === "metric" ? "km" : "NM";
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(34, 211, 238, 0.11)";
+    ctx.lineWidth = 1;
+    for (let deg = 0; deg < 360; deg += 30) {
+      const a = toRad(deg - 90);
+      ctx.beginPath(); ctx.moveTo(state.cx, state.cy);
+      ctx.lineTo(state.cx + Math.cos(a) * r, state.cy + Math.sin(a) * r); ctx.stroke();
+    }
+
+    for (let i = 0; i < rings.length; i++) {
+      const frac = rings[i];
+      const rr = r * frac;
+      ctx.beginPath(); ctx.arc(state.cx, state.cy, rr, 0, Math.PI * 2);
+      ctx.strokeStyle = i === rings.length - 1 ? "rgba(34, 211, 238, 0.42)" : "rgba(34, 211, 238, 0.18)";
+      ctx.lineWidth = i === rings.length - 1 ? 1.4 : 1;
+      ctx.stroke();
+
+      const val = cfg.radius_nm * frac * (cfg.units === "metric" ? NM_TO_KM : 1);
+      ctx.font = "600 10px ui-monospace, Menlo, monospace";
+      ctx.fillStyle = "rgba(34, 211, 238, 0.68)";
+      ctx.textAlign = "center";
+      ctx.fillText(`${Math.round(val)} ${unitLabel}`, state.cx, state.cy - rr + 12);
+    }
+
+    for (let deg = 0; deg < 360; deg += 5) {
+      const a = toRad(deg - 90);
+      const major = deg % 30 === 0;
+      const len = major ? 8 : 4;
+      ctx.strokeStyle = major ? "rgba(34, 211, 238, 0.55)" : "rgba(34, 211, 238, 0.24)";
+      ctx.lineWidth = major ? 1.2 : 0.8;
+      ctx.beginPath();
+      ctx.moveTo(state.cx + Math.cos(a) * (r - len), state.cy + Math.sin(a) * (r - len));
+      ctx.lineTo(state.cx + Math.cos(a) * r, state.cy + Math.sin(a) * r);
+      ctx.stroke();
+
+      if (deg % 90 === 0 || (r > 180 && major)) {
+        const tx = state.cx + Math.cos(a) * (r + 14);
+        const ty = state.cy + Math.sin(a) * (r + 14) + 3.5;
+        ctx.font = deg % 90 === 0 ? "700 11px ui-monospace, Menlo, monospace" : "500 9px ui-monospace, Menlo, monospace";
+        ctx.fillStyle = deg % 90 === 0 ? "rgba(165, 243, 252, 0.82)" : "rgba(126, 160, 180, 0.55)";
+        ctx.textAlign = "center";
+        const lbl = deg === 0 ? "N" : deg === 90 ? "E" : deg === 180 ? "S" : deg === 270 ? "W" : String(deg).padStart(3, "0");
+        ctx.fillText(lbl, tx, ty);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawSweep() {
+    const r = state.radiusPx;
+    const sweepSpan = 0.58;
+    const steps = 20;
+    ctx.save();
+    for (let i = 0; i < steps; i++) {
+      const a0 = state.sweepAngle - (sweepSpan * (i + 1)) / steps;
+      const a1 = state.sweepAngle - (sweepSpan * i) / steps;
+      const alpha = ((steps - i) / steps) * 0.14;
+      ctx.beginPath(); ctx.moveTo(state.cx, state.cy); ctx.arc(state.cx, state.cy, r, a0, a1); ctx.closePath();
+      ctx.fillStyle = `rgba(34, 211, 238, ${alpha.toFixed(4)})`;
+      ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(52, 211, 153, 0.72)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(state.cx, state.cy);
+    ctx.lineTo(state.cx + Math.cos(state.sweepAngle) * r, state.cy + Math.sin(state.sweepAngle) * r);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawLabels(candidates, cfg) {
+    candidates.sort((a, b) => b.priority - a.priority);
+    const maxLabels = cfg.labels_mode === "all" ? 80 : state.width < 700 ? 12 : 24;
+    const placed = [];
+
+    ctx.save();
+    ctx.font = "700 10px ui-monospace, Menlo, monospace";
+
+    for (const c of candidates) {
+      if (placed.length >= maxLabels && c.priority < 500) break;
+      const line1 = displayLabel(c.ac);
+      const line2 = `${fmtShortAlt(c.ac, cfg.units)} ${vrateArrow(c.ac.vrate_fpm)}`.trim();
+      const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 10;
+      const boxH = 26;
+      const ox = c.x + 12;
+      const oy = c.y - 14;
+      if (ox < 4 || ox + boxW > state.width - 4 || oy < 4 || oy + boxH > state.height - 4) continue;
+      if (cfg.labels_mode === "auto" && c.priority < 500) {
+        const collides = placed.some((b) => !(ox + boxW + 2 < b.x || ox > b.x + b.w + 2 || oy + boxH + 2 < b.y || oy > b.y + b.h + 2));
+        if (collides) continue;
+      }
+      placed.push({ x: ox, y: oy, w: boxW, h: boxH });
+
+      ctx.strokeStyle = c.color;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath(); ctx.moveTo(c.x + 5, c.y - 4); ctx.lineTo(ox, oy + 7); ctx.stroke();
+
+      ctx.globalAlpha = 0.84;
+      ctx.fillStyle = "rgba(5, 11, 16, 0.86)";
+      ctx.fillRect(ox, oy, boxW, boxH);
+      ctx.strokeStyle = c.priority >= 500 ? c.color : "rgba(56, 189, 248, 0.25)";
+      ctx.lineWidth = c.priority >= 500 ? 1.2 : 0.8;
+      ctx.strokeRect(ox, oy, boxW, boxH);
+
+      ctx.globalAlpha = 1;
+      ctx.textAlign = "left";
+      ctx.fillStyle = c.priority >= 500 ? "#ffffff" : "#e2f2fa";
+      ctx.font = "700 10px ui-monospace, Menlo, monospace";
+      ctx.fillText(line1, ox + 5, oy + 11);
+      ctx.fillStyle = c.color;
+      ctx.font = "500 9px ui-monospace, Menlo, monospace";
+      ctx.fillText(line2, ox + 5, oy + 22);
+    }
+    ctx.restore();
+  }
+
+  /* ---------- DOM Updates ---------- */
+  function updateClock() {
+    const now = new Date();
+    els.clockLocal.textContent = now.toLocaleTimeString([], { hour12: true, hour: "numeric", minute: "2-digit", second: "2-digit" });
+    els.clockUtc.textContent = `${String(now.getUTCHours()).padStart(2, "0")}:${String(now.getUTCMinutes()).padStart(2, "0")} UTC`;
+  }
+
+  function syncControlButtons() {
+    if (!state.config) return;
+    const cfg = state.config;
+    els.btnMap.classList.toggle("active", !!cfg.show_map);
+    els.btnSweep.classList.toggle("active", !!cfg.show_sweep);
+    els.btnTrails.classList.toggle("active", !!cfg.show_trails);
+    els.btnLabels.textContent = `LBL: ${cfg.labels_mode.toUpperCase()}`;
+    els.btnLabels.classList.toggle("active", cfg.labels_mode !== "off");
+    els.btnFilter.textContent = FILTER_LABELS[cfg.filter_mode] || "AIRBORNE";
+    els.btnFilter.classList.toggle("active", cfg.filter_mode !== "all");
+
+    for (const btn of els.rangeButtons) {
+      const r = Number(btn.dataset.range);
+      btn.classList.toggle("active", r === cfg.radius_nm);
+      btn.textContent = cfg.units === "metric" ? `${Math.round(r * NM_TO_KM)}` : String(r);
+    }
+
+    const unitSuffix = cfg.units === "metric" ? "km" : "NM";
+    const rangeDisp = cfg.units === "metric" ? Math.round(cfg.radius_nm * NM_TO_KM) : cfg.radius_nm;
+    els.rangeBadge.textContent = `${rangeDisp} ${unitSuffix}`;
+    els.coordsBadge.textContent = fmtCoords(cfg.lat, cfg.lon);
+    els.stationName.textContent = cfg.station_name;
+    syncCarouselDock();
+  }
+
+  function renderUI() {
+    const d = state.data;
+    if (!d) return;
+    const cfg = state.config;
+    syncControlButtons();
+
+    const st = d.feed.status;
+    els.statusDot.className = `pulse-dot ${st === "live" ? "live" : st === "error" ? "error" : ""}`;
+    els.feedStatus.className = `feed-pill ${st === "live" ? "live" : st === "error" ? "error" : ""}`;
+    if (st === "live") els.feedStatus.textContent = "LIVE";
+    else if (st === "stale") els.feedStatus.textContent = `STALE ${d.feed.age_sec ? Math.round(d.feed.age_sec) + "s" : ""}`.trim();
+    else if (st === "error") els.feedStatus.textContent = "OFFLINE";
+    else els.feedStatus.textContent = "SYNCING";
+
+    els.statInRange.textContent = String(d.stats.in_range);
+    els.statAirborne.textContent = String(d.stats.airborne);
+    els.statCeiling.textContent = d.stats.max_alt_ft != null ? fmtShortAlt({ alt_ft: d.stats.max_alt_ft }, cfg.units) : "—";
+
+    const emergencyList = d.aircraft.filter((ac) => ac.is_emergency);
+    if (emergencyList.length > 0) {
+      const em = emergencyList[0];
+      els.emergencyBanner.classList.remove("hidden");
+      els.emergencyBanner.textContent = `ALERT: ${displayLabel(em)} SQUAWK ${em.squawk} (${em.emergency.toUpperCase()})`;
+      const emKey = `${em.hex}:${em.squawk}`;
+      if (cfg.carousel && cfg.carousel.emergency_override && emKey !== state.lastEmergencyKey && state.activeSlide !== "radar") {
+        state.lastEmergencyKey = emKey;
+        goToSlide("radar", -1);
+      }
+    } else {
+      els.emergencyBanner.classList.add("hidden");
+      state.lastEmergencyKey = null;
+    }
+
+    state.filteredAircraft = applyFilter(d.aircraft, cfg.filter_mode);
+    const closestAir = state.filteredAircraft.find((ac) => !ac.on_ground);
+    els.statClosest.textContent = closestAir ? fmtDist(closestAir.dist_nm, cfg.units) : "—";
+
+    const focus = getActiveFocusAircraft();
+    if (focus) {
+      const ac = focus.ac;
+      els.focusEyebrow.textContent = focus.pinned ? "LOCKED TARGET" : ac.is_emergency ? "EMERGENCY TARGET" : "CLOSEST OVERHEAD";
+      els.focusEyebrow.classList.toggle("pinned", focus.pinned);
+      els.btnUnpin.classList.toggle("hidden", !focus.pinned);
+      els.focusCallsign.textContent = displayLabel(ac);
+
+      const airline = ac.route && ac.route.airline_name ? ac.route.airline_name : ac.operator || "";
+      const acName = ac.desc || ac.type || "Unknown aircraft";
+      els.focusSub.textContent = airline ? `${airline} · ${acName}` : acName;
+
+      if (ac.route && ac.route.origin && ac.route.destination && (ac.route.origin.iata || ac.route.destination.iata)) {
+        els.focusRoute.classList.remove("hidden");
+        els.routeOrigCode.textContent = ac.route.origin.iata || "—";
+        els.routeOrigCity.textContent = ac.route.origin.city || "";
+        els.routeDestCode.textContent = ac.route.destination.iata || "—";
+        els.routeDestCity.textContent = ac.route.destination.city || "";
+      } else {
+        els.focusRoute.classList.add("hidden");
+      }
+
+      els.telAlt.textContent = fmtAlt(ac.alt_ft, ac.on_ground, cfg.units);
+      els.telAlt.style.color = altitudeColor(ac);
+      if (ac.vrate_fpm != null && !ac.on_ground) {
+        const vr = cfg.units === "metric" ? `${Math.round(ac.vrate_fpm * FT_TO_M)} m/min` : `${ac.vrate_fpm > 0 ? "+" : ""}${ac.vrate_fpm} fpm`;
+        els.telVrate.textContent = `${vrateArrow(ac.vrate_fpm)} ${vr}`;
+      } else {
+        els.telVrate.textContent = ac.on_ground ? "On surface" : "Level";
+      }
+
+      els.telGs.textContent = fmtSpeed(ac.gs_kt, cfg.units);
+      els.telHdg.textContent = ac.track != null ? `HDG ${String(Math.round(ac.track)).padStart(3, "0")}° ${cardinal(ac.track)}` : "HDG —";
+      els.telDist.textContent = fmtDist(ac.dist_nm, cfg.units);
+      els.telBrg.textContent = `BRG ${String(Math.round(ac.bearing_deg)).padStart(3, "0")}° ${cardinal(ac.bearing_deg)}`;
+      els.telSquawk.textContent = ac.squawk || "—";
+      els.telReg.textContent = [ac.reg, ac.type].filter(Boolean).join(" · ") || ac.hex.toUpperCase();
+
+      const metaParts = [];
+      if (ac.year) metaParts.push(`YR ${ac.year}`);
+      if (ac.rssi != null) metaParts.push(`SIG ${ac.rssi.toFixed(1)} dB`);
+      metaParts.push(`HEX ${ac.hex.toUpperCase()}`);
+      els.focusMeta.textContent = metaParts.join("  ·  ");
+    } else {
+      els.focusEyebrow.textContent = "NO MATCHING TRAFFIC";
+      els.focusCallsign.textContent = "CLEAR SKIES";
+      els.focusSub.textContent = "No aircraft in current filter";
+      els.focusRoute.classList.add("hidden");
+      els.btnUnpin.classList.add("hidden");
+      els.telAlt.textContent = "—"; els.telAlt.style.color = "";
+      els.telVrate.textContent = ""; els.telGs.textContent = "—"; els.telHdg.textContent = "";
+      els.telDist.textContent = "—"; els.telBrg.textContent = "";
+      els.telSquawk.textContent = "—"; els.telReg.textContent = ""; els.focusMeta.textContent = "";
+    }
+
+    const rows = state.filteredAircraft.slice(0, 30);
+    els.listCount.textContent = String(state.filteredAircraft.length);
+    const activeHex = focus ? focus.ac.hex : null;
+
+    els.flightList.innerHTML = "";
+    for (const ac of rows) {
+      const btn = document.createElement("div");
+      btn.className = "flight-row" + (ac.hex === activeHex ? " selected" : "") + (ac.is_emergency ? " emergency" : "");
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", ac.hex === activeHex ? "true" : "false");
+
+      const bar = document.createElement("div");
+      bar.className = "alt-bar";
+      bar.style.background = altitudeColor(ac);
+
+      const main = document.createElement("div");
+      main.className = "row-main";
+      const top = document.createElement("div");
+      top.className = "row-top";
+      const cs = document.createElement("span");
+      cs.className = "row-cs";
+      cs.textContent = displayLabel(ac);
+      top.appendChild(cs);
+      if (ac.route && ac.route.origin && ac.route.destination && ac.route.origin.iata && ac.route.destination.iata) {
+        const rt = document.createElement("span");
+        rt.className = "row-route";
+        rt.textContent = `${ac.route.origin.iata}→${ac.route.destination.iata}`;
+        top.appendChild(rt);
+      }
+      const sub = document.createElement("div");
+      sub.className = "row-sub";
+      sub.textContent = [ac.type, ac.desc || ac.operator].filter(Boolean).join(" · ") || ac.hex.toUpperCase();
+      main.appendChild(top);
+      main.appendChild(sub);
+
+      const right = document.createElement("div");
+      right.className = "row-right";
+      const alt = document.createElement("div");
+      alt.className = "row-alt";
+      alt.textContent = `${fmtShortAlt(ac, cfg.units)} ${vrateArrow(ac.vrate_fpm)}`.trim();
+      const dist = document.createElement("div");
+      dist.className = "row-dist";
+      dist.textContent = `${fmtDist(ac.dist_nm, cfg.units)} ${cardinal(ac.bearing_deg)}`;
+      right.appendChild(alt);
+      right.appendChild(dist);
+
+      btn.appendChild(bar);
+      btn.appendChild(main);
+      btn.appendChild(right);
+      btn.addEventListener("click", () => selectAircraft(ac.hex));
+      els.flightList.appendChild(btn);
+    }
+  }
+
+  async function selectAircraft(hex) {
+    state.selectedHex = state.selectedHex === hex ? null : hex;
+    renderUI();
+    if (state.selectedHex) {
+      try { await fetch(`/api/aircraft/${encodeURIComponent(state.selectedHex)}`); } catch (_err) { /* ignore */ }
+    }
+  }
+
+  /* ---------- Network & Config Persistence ---------- */
+  async function fetchState() {
+    if (state.isFetching) return;
+    state.isFetching = true;
+    try {
+      const resp = await fetch("/api/state", { cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const payload = await resp.json();
+      const prevCfg = state.config;
+      state.data = payload;
+      state.config = payload.config;
+      state.presets = payload.presets || [];
+      els.settingsHost.textContent = payload.hostname || "";
+      if (!prevCfg || prevCfg.radius_nm !== payload.config.radius_nm || prevCfg.lat !== payload.config.lat) {
+        updateProjectionScale();
+      }
+      renderUI();
+      if (!prevCfg) {
+        for (const cb of hub.onConfigChangeCallbacks) {
+          try { cb(state.config); } catch (_e) { /* ignore */ }
+        }
+      }
+    } catch (_err) {
+      els.statusDot.className = "pulse-dot error";
+      els.feedStatus.className = "feed-pill error";
+      els.feedStatus.textContent = "OFFLINE";
+    } finally {
+      state.isFetching = false;
+    }
+  }
+
+  async function patchConfig(patch) {
+    if (state.config) {
+      state.config = {
+        ...state.config,
+        ...patch,
+        carousel: patch.carousel ? { ...(state.config.carousel || {}), ...patch.carousel } : state.config.carousel,
+      };
+      updateProjectionScale();
+      renderUI();
+    }
+    try {
+      const resp = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const result = await resp.json();
+      if (!resp.ok) throw new Error(result.error || `HTTP ${resp.status}`);
+      state.config = result.config;
+      updateProjectionScale();
+      syncCarouselDock();
+      await fetchState();
+      for (const cb of hub.onConfigChangeCallbacks) {
+        try { cb(state.config); } catch (_e) { /* ignore */ }
+      }
+      return null;
+    } catch (err) {
+      return err.message || "Failed to save settings";
+    }
+  }
+
+  /* ---------- Tabbed Settings Drawer ---------- */
+  function setActiveSettingsTab(tabId) {
+    for (const b of els.tabButtons) b.classList.toggle("active", b.dataset.tab === tabId);
+    for (const p of els.tabPanes) p.classList.toggle("active", p.dataset.pane === tabId);
+  }
+
+  function openSettings() {
+    if (!state.config) return;
+    const cfg = state.config;
+    const car = cfg.carousel || {};
+    const uni = cfg.unifi || {};
+    els.settingsError.textContent = "";
+    els.presetSelect.innerHTML = '<option value="">— Select a preset —</option>';
+    for (const p of state.presets) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label;
+      els.presetSelect.appendChild(opt);
+    }
+    els.inputStation.value = cfg.station_name;
+    els.inputLat.value = cfg.lat;
+    els.inputLon.value = cfg.lon;
+    els.inputRadius.value = cfg.radius_nm;
+    els.inputPoll.value = cfg.poll_interval_sec;
+    els.inputUnits.value = cfg.units;
+    const wl = cfg.weather_location || {};
+    els.inputWxName.value = wl.name || "";
+    els.inputWxLat.value = wl.lat != null ? wl.lat : "";
+    els.inputWxLon.value = wl.lon != null ? wl.lon : "";
+
+    els.chkCarEnabled.checked = car.enabled !== false;
+    els.inputCarInterval.value = car.interval_sec || 40;
+    els.chkEmergency.checked = car.emergency_override !== false;
+    const chosen = new Set(car.screens || SLIDE_IDS);
+    for (const chk of document.querySelectorAll('input[name="car-screen"]')) {
+      chk.checked = chosen.has(chk.value);
+    }
+
+    els.chkNightSched.checked = !!car.night_schedule_enabled;
+    els.inputNightStart.value = car.night_start || "22:30";
+    els.inputNightEnd.value = car.night_end || "06:30";
+    els.inputNightBright.value = car.night_brightness != null ? car.night_brightness : 45;
+    els.nightBrightVal.textContent = `${els.inputNightBright.value}%`;
+
+    els.chkUnifiEnabled.checked = !!uni.enabled;
+    els.inputUnifiUrl.value = uni.url || "";
+    els.inputUnifiSite.value = uni.site || "default";
+    els.inputUnifiKey.value = "";
+    els.unifiKeyHint.textContent = uni.has_api_key ? "(key saved)" : "";
+    els.chkUnifiSsl.checked = !!uni.verify_ssl;
+
+    setActiveSettingsTab("radar");
+    els.settingsBackdrop.classList.remove("hidden");
+  }
+
+  function closeSettings() {
+    els.settingsBackdrop.classList.add("hidden");
+  }
+
+  /* ---------- Event Wiring ---------- */
+  for (const btn of els.rangeButtons) {
+    btn.addEventListener("click", () => patchConfig({ radius_nm: Number(btn.dataset.range) }));
+  }
+  els.btnMap.addEventListener("click", () => { if (state.config) patchConfig({ show_map: !state.config.show_map }); });
+  els.btnSweep.addEventListener("click", () => { if (state.config) patchConfig({ show_sweep: !state.config.show_sweep }); });
+  els.btnTrails.addEventListener("click", () => { if (state.config) patchConfig({ show_trails: !state.config.show_trails }); });
+  els.btnLabels.addEventListener("click", () => {
+    if (!state.config) return;
+    const idx = LABEL_ORDER.indexOf(state.config.labels_mode);
+    patchConfig({ labels_mode: LABEL_ORDER[(idx + 1) % LABEL_ORDER.length] });
+  });
+  els.btnFilter.addEventListener("click", () => {
+    if (!state.config) return;
+    const idx = FILTER_ORDER.indexOf(state.config.filter_mode);
+    patchConfig({ filter_mode: FILTER_ORDER[(idx + 1) % FILTER_ORDER.length] });
+  });
+  els.btnPanel.addEventListener("click", () => {
+    els.sideRail.classList.toggle("collapsed");
+    setTimeout(resizeCanvas, 20);
+  });
+  els.btnUnpin.addEventListener("click", () => { state.selectedHex = null; renderUI(); });
+
+  // Carousel dock controls
+  els.btnPrevSlide.addEventListener("click", () => stepSlide(-1));
+  els.btnNextSlide.addEventListener("click", () => stepSlide(1));
+  els.btnPlayPause.addEventListener("click", () => {
+    state.carouselPaused = !state.carouselPaused;
+    syncCarouselDock();
+  });
+  for (const p of els.dockPills) {
+    p.addEventListener("click", () => goToSlide(p.dataset.goto));
+  }
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (e) => {
+    if (!els.settingsBackdrop.classList.contains("hidden")) {
+      if (e.key === "Escape") closeSettings();
+      return;
+    }
+    if (e.key === "ArrowRight") stepSlide(1);
+    else if (e.key === "ArrowLeft") stepSlide(-1);
+    else if (e.key === " ") {
+      e.preventDefault();
+      state.carouselPaused = !state.carouselPaused;
+      syncCarouselDock();
+    } else if (e.key === "n" || e.key === "N") {
+      goToSlide("clock");
+    } else if (e.key >= "1" && e.key <= String(SLIDE_IDS.length)) {
+      goToSlide(SLIDE_IDS[Number(e.key) - 1]);
+    }
+  });
+
+  // Settings drawer wiring
+  for (const b of els.tabButtons) b.addEventListener("click", () => setActiveSettingsTab(b.dataset.tab));
+  els.inputNightBright.addEventListener("input", () => {
+    els.nightBrightVal.textContent = `${els.inputNightBright.value}%`;
+  });
+  els.btnSettings.addEventListener("click", openSettings);
+  els.btnCloseSettings.addEventListener("click", closeSettings);
+  els.settingsBackdrop.addEventListener("click", (e) => { if (e.target === els.settingsBackdrop) closeSettings(); });
+  els.presetSelect.addEventListener("change", () => {
+    const preset = state.presets.find((p) => p.id === els.presetSelect.value);
+    if (!preset) return;
+    els.inputStation.value = preset.station;
+    els.inputLat.value = preset.lat;
+    els.inputLon.value = preset.lon;
+    els.inputRadius.value = preset.radius_nm;
+  });
+
+  els.settingsForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const screens = Array.from(document.querySelectorAll('input[name="car-screen"]:checked')).map((el) => el.value);
+    if (screens.length === 0) {
+      els.settingsError.textContent = "Enable at least one carousel screen.";
+      setActiveSettingsTab("carousel");
+      return;
+    }
+    const patch = {
+      station_name: els.inputStation.value.trim(),
+      lat: Number(els.inputLat.value),
+      lon: Number(els.inputLon.value),
+      radius_nm: Number(els.inputRadius.value),
+      poll_interval_sec: Number(els.inputPoll.value),
+      units: els.inputUnits.value,
+      weather_location: {
+        name: els.inputWxName.value.trim(),
+        lat: els.inputWxLat.value.trim() === "" ? null : Number(els.inputWxLat.value),
+        lon: els.inputWxLon.value.trim() === "" ? null : Number(els.inputWxLon.value),
+      },
+      carousel: {
+        enabled: els.chkCarEnabled.checked,
+        interval_sec: Number(els.inputCarInterval.value),
+        screens,
+        emergency_override: els.chkEmergency.checked,
+        night_schedule_enabled: els.chkNightSched.checked,
+        night_start: els.inputNightStart.value || "22:30",
+        night_end: els.inputNightEnd.value || "06:30",
+        night_brightness: Number(els.inputNightBright.value),
+      },
+      unifi: {
+        enabled: els.chkUnifiEnabled.checked,
+        url: els.inputUnifiUrl.value.trim(),
+        site: els.inputUnifiSite.value.trim() || "default",
+        api_key: els.inputUnifiKey.value.trim(),
+        verify_ssl: els.chkUnifiSsl.checked,
+      },
+    };
+    const errMsg = await patchConfig(patch);
+    if (errMsg) {
+      els.settingsError.textContent = errMsg;
+    } else {
+      state.carouselElapsedMs = 0;
+      closeSettings();
+    }
+  });
+
+  els.btnFullscreen.addEventListener("click", () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.().catch(() => {});
+  });
+
+  els.canvas.addEventListener("click", (e) => {
+    const rect = els.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let best = null;
+    let bestD = 26;
+    for (const p of state.screenPositions) {
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    if (best) selectAircraft(best.hex);
+    else if (state.selectedHex) { state.selectedHex = null; renderUI(); }
+  });
+
+  els.canvas.addEventListener("wheel", (e) => {
+    if (!state.config) return;
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? 5 : -5;
+    const next = Math.max(10, Math.min(200, state.config.radius_nm + delta));
+    if (next !== state.config.radius_nm) {
+      state.config = { ...state.config, radius_nm: next };
+      updateProjectionScale();
+      renderUI();
+      clearTimeout(state.zoomSaveTimer);
+      state.zoomSaveTimer = setTimeout(() => { patchConfig({ radius_nm: state.config.radius_nm }); }, 450);
+    }
+  }, { passive: false });
+
+  // Subtle idle cursor hide for kiosk screens.
+  let cursorTimer = null;
+  window.addEventListener("pointermove", () => {
+    els.canvas.style.cursor = "crosshair";
+    clearTimeout(cursorTimer);
+    cursorTimer = setTimeout(() => { els.canvas.style.cursor = "none"; }, 6000);
+  });
+
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+  updateClock();
+  setInterval(updateClock, 1000);
+  fetchState();
+  state.pollTimer = setInterval(fetchState, 3000);
+  startRadarLoop();
+  requestAnimationFrame(tickCarousel);
+})();

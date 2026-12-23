@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Pi Air Radar</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23050a0e' stroke='%2322d3ee' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2322d3ee' stroke-opacity='.4' stroke-width='2'/%3E%3Cpath d='M32 32 L54 16' stroke='%2334d399' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%2322d3ee'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app" class="app" data-active-slide="radar">
+    <div id="night-dimmer" class="night-dimmer" aria-hidden="true"></div>
+
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <span class="pulse-dot" id="status-dot" aria-hidden="true"></span>
+        <span class="station-title" id="station-name">SFO RADAR</span>
+        <span class="feed-pill" id="feed-status">CONNECTING</span>
+        <span class="view-badge" id="view-badge">AIR TRAFFIC</span>
+      </div>
+
+      <div class="topbar-metrics">
+        <div class="metric-chip">
+          <span class="metric-label">IN RANGE</span>
+          <span class="metric-value" id="stat-in-range">—</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-label">AIRBORNE</span>
+          <span class="metric-value" id="stat-airborne">—</span>
+        </div>
+        <div class="metric-chip hide-sm">
+          <span class="metric-label">CLOSEST</span>
+          <span class="metric-value" id="stat-closest">—</span>
+        </div>
+        <div class="metric-chip hide-md">
+          <span class="metric-label">CEILING</span>
+          <span class="metric-value" id="stat-ceiling">—</span>
+        </div>
+      </div>
+
+      <div class="clock-block">
+        <span class="clock-local" id="clock-local">--:--:--</span>
+        <span class="clock-utc" id="clock-utc">--:-- UTC</span>
+      </div>
+    </header>
+
+    <div class="carousel-stage" id="carousel-stage">
+      <!-- Slide 1: Air Traffic Radar -->
+      <section class="slide active" data-slide="radar" aria-label="Live Air Traffic Radar">
+        <div class="workspace">
+          <div class="scope-stage">
+            <canvas id="radar-canvas"></canvas>
+
+            <div id="emergency-banner" class="emergency-banner hidden" role="alert"></div>
+
+            <div class="scope-badge-tl">
+              <div class="range-readout" id="range-badge">35 NM</div>
+              <div class="coords-readout" id="coords-badge">37.6190°N  122.3750°W</div>
+            </div>
+
+            <div class="alt-legend" aria-label="Altitude color scale">
+              <span class="legend-item"><i style="background:#fb923c"></i>GND</span>
+              <span class="legend-item"><i style="background:#facc15"></i>&lt;8k</span>
+              <span class="legend-item"><i style="background:#34d399"></i>8–18k</span>
+              <span class="legend-item"><i style="background:#22d3ee"></i>18–30k</span>
+              <span class="legend-item"><i style="background:#60a5fa"></i>30k+</span>
+            </div>
+
+            <div class="controls-bar">
+              <div class="btn-group" aria-label="Radar range">
+                <button type="button" class="ctrl-btn" data-range="15">15</button>
+                <button type="button" class="ctrl-btn active" data-range="35">35</button>
+                <button type="button" class="ctrl-btn" data-range="60">60</button>
+                <button type="button" class="ctrl-btn" data-range="100">100</button>
+              </div>
+              <div class="btn-group" aria-label="Display layers">
+                <button type="button" class="ctrl-btn toggle-btn active" id="btn-map" title="Toggle dark map">MAP</button>
+                <button type="button" class="ctrl-btn toggle-btn active" id="btn-sweep" title="Toggle radar sweep">SWEEP</button>
+                <button type="button" class="ctrl-btn toggle-btn active" id="btn-trails" title="Toggle flight trails">TRAILS</button>
+                <button type="button" class="ctrl-btn toggle-btn active" id="btn-labels" title="Cycle label density">LBL: AUTO</button>
+              </div>
+              <div class="btn-group" aria-label="Actions">
+                <button type="button" class="ctrl-btn" id="btn-filter" title="Filter aircraft">AIRBORNE</button>
+                <button type="button" class="ctrl-btn" id="btn-panel" title="Toggle sidebar">LIST</button>
+              </div>
+            </div>
+          </div>
+
+          <aside class="side-rail" id="side-rail">
+            <div class="focus-card" id="focus-card">
+              <div class="focus-header">
+                <div>
+                  <div class="focus-eyebrow" id="focus-eyebrow">CLOSEST OVERHEAD</div>
+                  <div class="focus-callsign" id="focus-callsign">SCANNING...</div>
+                  <div class="focus-sub" id="focus-sub">Waiting for ADS-B telemetry</div>
+                </div>
+                <button type="button" class="pin-btn hidden" id="btn-unpin" title="Return to closest aircraft">AUTO</button>
+              </div>
+
+              <div class="route-strip hidden" id="focus-route">
+                <div class="route-end">
+                  <span class="route-code" id="route-orig-code">—</span>
+                  <span class="route-city" id="route-orig-city"></span>
+                </div>
+                <div class="route-line">
+                  <span class="route-plane">✈</span>
+                </div>
+                <div class="route-end route-end-right">
+                  <span class="route-code" id="route-dest-code">—</span>
+                  <span class="route-city" id="route-dest-city"></span>
+                </div>
+              </div>
+
+              <div class="telemetry-grid">
+                <div class="tel-cell">
+                  <span class="tel-label">ALTITUDE</span>
+                  <span class="tel-value" id="tel-alt">—</span>
+                  <span class="tel-sub" id="tel-vrate">&nbsp;</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">SPEED</span>
+                  <span class="tel-value" id="tel-gs">—</span>
+                  <span class="tel-sub" id="tel-hdg">&nbsp;</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">DISTANCE</span>
+                  <span class="tel-value" id="tel-dist">—</span>
+                  <span class="tel-sub" id="tel-brg">&nbsp;</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">SQUAWK</span>
+                  <span class="tel-value" id="tel-squawk">—</span>
+                  <span class="tel-sub" id="tel-reg">&nbsp;</span>
+                </div>
+              </div>
+              <div class="focus-meta" id="focus-meta"></div>
+            </div>
+
+            <div class="list-header">
+              <span>OVERHEAD TRAFFIC</span>
+              <span class="list-count" id="list-count">0</span>
+            </div>
+            <div class="flight-list" id="flight-list" role="listbox" aria-label="Nearby aircraft"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Slide 2: Weather & Precipitation Radar -->
+      <section class="slide" data-slide="weather" aria-label="Weather and Rain Radar">
+        <div class="panel-shell weather-grid">
+          <div class="panel-col weather-left">
+            <div class="panel-card wx-hero">
+              <div class="wx-hero-top">
+                <div id="wx-icon-box" class="wx-icon-box"></div>
+                <div class="wx-temp-block">
+                  <div class="wx-temp" id="wx-temp">--°</div>
+                  <div class="wx-cond" id="wx-cond">Loading forecast...</div>
+                  <div class="wx-feels" id="wx-feels">Feels —  ·  H —  /  L —</div>
+                </div>
+              </div>
+              <div class="wx-metrics-grid">
+                <div class="tel-cell">
+                  <span class="tel-label">WIND</span>
+                  <span class="tel-value" id="wx-wind">—</span>
+                  <span class="tel-sub" id="wx-gust">&nbsp;</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">HUMIDITY</span>
+                  <span class="tel-value" id="wx-humidity">—</span>
+                  <span class="tel-sub" id="wx-cloud">&nbsp;</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">PRESSURE</span>
+                  <span class="tel-value" id="wx-pressure">—</span>
+                  <span class="tel-sub" id="wx-uv">&nbsp;</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">AIR QUALITY</span>
+                  <span class="tel-value" id="wx-aqi">—</span>
+                  <span class="tel-sub" id="wx-pm25">&nbsp;</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-card wx-solar-card">
+              <div class="card-head">
+                <span>SOLAR ARC &amp; DAYLIGHT</span>
+                <span class="card-head-sub" id="wx-daylight">—</span>
+              </div>
+              <div id="wx-solar-svg" class="wx-solar-svg"></div>
+            </div>
+          </div>
+
+          <div class="panel-col weather-right">
+            <div class="panel-card wx-radar-card">
+              <div class="card-head">
+                <span>REGIONAL PRECIPITATION RADAR</span>
+                <span class="card-head-sub" id="wx-rain-ts">RainViewer live loop</span>
+              </div>
+              <div class="wx-rain-wrap">
+                <canvas id="rain-canvas"></canvas>
+                <div class="wx-rain-badge" id="wx-rain-badge">Syncing frames...</div>
+              </div>
+            </div>
+
+            <div class="panel-card wx-hourly-card">
+              <div class="card-head">
+                <span>18-HOUR TEMPERATURE &amp; PRECIPITATION</span>
+                <span class="card-head-sub" id="wx-updated">Open-Meteo</span>
+              </div>
+              <div id="wx-hourly-svg" class="wx-hourly-svg"></div>
+              <div id="wx-daily-strip" class="wx-daily-strip"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 3: ISS & Space Weather -->
+      <section class="slide" data-slide="space" aria-label="ISS Tracker and Space Weather">
+        <div class="panel-shell space-grid">
+          <div class="panel-card space-map-card">
+            <div class="card-head">
+              <span>ISS LIVE ORBITAL TRACK</span>
+              <span class="card-head-sub" id="iss-vis-pill">ACQUIRING SIGNAL</span>
+            </div>
+            <div class="iss-map-wrap">
+              <canvas id="iss-canvas"></canvas>
+              <div class="iss-map-legend">
+                <span><i style="background:#22d3ee"></i>Sunlit / Future</span>
+                <span><i style="background:#fb923c"></i>Eclipsed</span>
+                <span><i style="background:#34d399"></i>Home</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-col space-right">
+            <div class="panel-card">
+              <div class="card-head">
+                <span>SPACE STATION TELEMETRY</span>
+                <span class="card-head-sub">NORAD 25544</span>
+              </div>
+              <div class="telemetry-grid">
+                <div class="tel-cell">
+                  <span class="tel-label">ALTITUDE</span>
+                  <span class="tel-value" id="iss-alt">—</span>
+                  <span class="tel-sub">Low Earth Orbit</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">VELOCITY</span>
+                  <span class="tel-value" id="iss-vel">—</span>
+                  <span class="tel-sub">~92 min / orbit</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">DISTANCE</span>
+                  <span class="tel-value" id="iss-dist">—</span>
+                  <span class="tel-sub" id="iss-coords">—</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-label">NEXT CLOSE PASS</span>
+                  <span class="tel-value" id="iss-next-eta">—</span>
+                  <span class="tel-sub" id="iss-next-dist">—</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>NOAA SPACE WEATHER</span>
+                <span class="kp-pill" id="kp-status">QUIET</span>
+              </div>
+              <div class="space-sw-row">
+                <div>
+                  <span class="tel-label">KP INDEX</span>
+                  <div class="kpi-big" id="kp-val">—</div>
+                </div>
+                <div>
+                  <span class="tel-label">SOLAR WIND</span>
+                  <div class="kpi-mid" id="sw-speed">—</div>
+                </div>
+                <div>
+                  <span class="tel-label">IMF BZ / BT</span>
+                  <div class="kpi-mid" id="sw-bz">—</div>
+                </div>
+              </div>
+              <div id="kp-bars" class="kp-bars"></div>
+            </div>
+
+            <div class="panel-card moon-card">
+              <div id="moon-svg" class="moon-svg"></div>
+              <div class="moon-info">
+                <span class="tel-label">LUNAR PHASE</span>
+                <div class="moon-name" id="moon-name">—</div>
+                <div class="tel-sub" id="moon-sub">—</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 4: Network, UniFi & Pi 4 Health -->
+      <section class="slide" data-slide="network" aria-label="Network and Raspberry Pi Telemetry">
+        <div class="panel-shell net-grid">
+          <div class="net-kpis">
+            <div class="panel-card kpi-card">
+              <span class="tel-label">WAN LATENCY (1.1.1.1)</span>
+              <div class="kpi-big cyan" id="net-wan-rtt">—</div>
+              <span class="tel-sub" id="net-wan-sub">Jitter — · Loss —</span>
+            </div>
+            <div class="panel-card kpi-card">
+              <span class="tel-label">GATEWAY RTT</span>
+              <div class="kpi-big emerald" id="net-gw-rtt">—</div>
+              <span class="tel-sub" id="net-gw-sub">LAN —</span>
+            </div>
+            <div class="panel-card kpi-card">
+              <span class="tel-label">PI CPU &amp; TEMP</span>
+              <div class="kpi-big" id="net-cpu-temp">—</div>
+              <span class="tel-sub" id="net-throttle">Power OK</span>
+            </div>
+            <div class="panel-card kpi-card">
+              <span class="tel-label">MEMORY &amp; STORAGE</span>
+              <div class="kpi-big" id="net-mem-disk">—</div>
+              <span class="tel-sub" id="net-mem-sub">Uptime —</span>
+            </div>
+          </div>
+
+          <div class="net-mid">
+            <div class="panel-card net-chart-card">
+              <div class="card-head">
+                <span>PING LATENCY HISTORY (MS)</span>
+                <span class="card-head-sub" id="net-dns">DNS —</span>
+              </div>
+              <div id="net-rtt-svg" class="spark-wrap"></div>
+              <div class="chart-legend">
+                <span><i style="background:#22d3ee"></i>WAN 1.1.1.1</span>
+                <span><i style="background:#34d399"></i>Gateway</span>
+              </div>
+            </div>
+
+            <div class="panel-card net-chart-card">
+              <div class="card-head">
+                <span>HOST THROUGHPUT (KB/S)</span>
+                <span class="card-head-sub" id="net-wifi-info">—</span>
+              </div>
+              <div id="net-bw-svg" class="spark-wrap"></div>
+              <div class="chart-legend">
+                <span><i style="background:#22d3ee"></i>RX <strong id="net-rx">—</strong></span>
+                <span><i style="background:#facc15"></i>TX <strong id="net-tx">—</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="net-bottom">
+            <div class="panel-card">
+              <div class="card-head">
+                <span>HARDWARE VITALS &amp; SERVICES</span>
+                <span class="card-head-sub" id="net-host-label">—</span>
+              </div>
+              <div class="vitals-layout">
+                <div class="cores-block" id="net-cores"></div>
+                <div class="meters-block">
+                  <div class="meter-row">
+                    <span>RAM</span>
+                    <div class="meter-track"><div class="meter-fill" id="meter-ram"></div></div>
+                    <span id="meter-ram-txt">—</span>
+                  </div>
+                  <div class="meter-row">
+                    <span>DISK</span>
+                    <div class="meter-track"><div class="meter-fill" id="meter-disk"></div></div>
+                    <span id="meter-disk-txt">—</span>
+                  </div>
+                  <div class="svc-pills" id="net-services"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-card unifi-card">
+              <div class="card-head">
+                <span>UNIFI NETWORK</span>
+                <span class="kp-pill" id="unifi-status">LOCAL ONLY</span>
+              </div>
+              <div id="unifi-body" class="unifi-body">
+                <div class="unifi-empty">
+                  Connect your UniFi OS Console in <strong>SET → Night &amp; UniFi</strong> to show live client &amp; device counts alongside Pi telemetry.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 5: Dedicated UniFi Network Fleet -->
+      <section class="slide" data-slide="unifi" aria-label="UniFi Network Console">
+        <div class="panel-shell unifi-page-grid">
+          <div class="net-kpis">
+            <div class="panel-card kpi-card">
+              <span class="tel-label">ISP &amp; WAN STATUS</span>
+              <div class="kpi-big emerald" id="uf-wan-status">—</div>
+              <span class="tel-sub" id="uf-wan-sub">—</span>
+            </div>
+            <div class="panel-card kpi-card">
+              <span class="tel-label">WAN THROUGHPUT</span>
+              <div class="kpi-big cyan" id="uf-wan-bw">—</div>
+              <span class="tel-sub" id="uf-wan-bw-sub">Down / Up</span>
+            </div>
+            <div class="panel-card kpi-card">
+              <span class="tel-label">ACTIVE CLIENTS</span>
+              <div class="kpi-big" id="uf-clients">—</div>
+              <span class="tel-sub" id="uf-clients-sub">Wi-Fi / Wired</span>
+            </div>
+            <div class="panel-card kpi-card">
+              <span class="tel-label">UNIFI FLEET</span>
+              <div class="kpi-big emerald" id="uf-devices">—</div>
+              <span class="tel-sub" id="uf-updates">Up to date</span>
+            </div>
+          </div>
+
+          <div class="net-mid">
+            <div class="panel-card net-chart-card">
+              <div class="card-head">
+                <span>WAN TRAFFIC HISTORY (MBPS)</span>
+                <span class="card-head-sub" id="uf-site-label">—</span>
+              </div>
+              <div id="uf-bw-svg" class="spark-wrap"></div>
+              <div class="chart-legend">
+                <span><i style="background:#22d3ee"></i>Download <strong id="uf-rx">—</strong></span>
+                <span><i style="background:#facc15"></i>Upload <strong id="uf-tx">—</strong></span>
+              </div>
+            </div>
+
+            <div class="panel-card net-chart-card">
+              <div class="card-head">
+                <span>CLIENTS BY ACCESS POINT / SWITCH</span>
+                <span class="card-head-sub" id="uf-client-split">—</span>
+              </div>
+              <div id="uf-uplinks" class="uf-uplinks"></div>
+            </div>
+          </div>
+
+          <div class="panel-card uf-fleet-card">
+            <div class="card-head">
+              <span>INFRASTRUCTURE DEVICES</span>
+              <span class="card-head-sub" id="uf-fleet-sub">CPU · RAM · Firmware · Uptime</span>
+            </div>
+            <div id="uf-fleet-grid" class="uf-fleet-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 6: Ultra-Dim Night Clock -->
+      <section class="slide slide-clock" data-slide="clock" aria-label="Night Clock">
+        <div class="clock-shell" id="clock-drift">
+          <div class="night-date" id="night-date">TUESDAY, DECEMBER 22</div>
+          <div class="night-time-row">
+            <span class="night-hhmm" id="night-hhmm">--:--</span>
+            <div class="night-ampm-col">
+              <span class="night-ampm" id="night-ampm">PM</span>
+              <span class="night-sec" id="night-sec">--</span>
+            </div>
+          </div>
+          <div class="night-progress-track">
+            <div class="night-progress-fill" id="night-day-fill"></div>
+          </div>
+          <div class="night-meta">
+            <span id="night-wx">—</span>
+            <span class="sep">·</span>
+            <span id="night-sun">—</span>
+            <span class="sep">·</span>
+            <span id="night-moon">—</span>
+            <span class="sep">·</span>
+            <span id="night-flights">—</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Dedicated Slim Carousel Dock (zero overlap with canvas controls) -->
+    <footer class="carousel-dock" id="carousel-dock" aria-label="Screen carousel controls">
+      <div class="dock-progress-line"><div class="dock-progress-fill" id="dock-progress-fill"></div></div>
+      <div class="dock-left">
+        <button type="button" class="dock-btn" id="btn-prev-slide" title="Previous screen (←)">‹</button>
+        <button type="button" class="dock-btn" id="btn-play-pause" title="Pause / Resume rotation (Space)">⏸</button>
+        <button type="button" class="dock-btn" id="btn-next-slide" title="Next screen (→)">›</button>
+      </div>
+      <nav class="dock-pills" id="dock-pills" aria-label="Screens">
+        <button type="button" class="dock-pill active" data-goto="radar">1 RADAR</button>
+        <button type="button" class="dock-pill" data-goto="weather">2 WEATHER</button>
+        <button type="button" class="dock-pill" data-goto="space">3 ISS &amp; SPACE</button>
+        <button type="button" class="dock-pill" data-goto="network">4 PI &amp; NET</button>
+        <button type="button" class="dock-pill" data-goto="unifi">5 UNIFI</button>
+        <button type="button" class="dock-pill" data-goto="clock">6 NIGHT</button>
+      </nav>
+      <div class="dock-right">
+        <span class="dock-countdown" id="dock-countdown">40s</span>
+        <button type="button" class="dock-btn dock-set-btn" id="btn-settings" title="Settings">SET</button>
+      </div>
+    </footer>
+
+    <!-- Google Nest Live Camera Alert Overlay -->
+    <div id="nest-overlay" class="nest-overlay hidden" role="dialog" aria-modal="true" aria-label="Camera Event Alert">
+      <div class="nest-card">
+        <div class="nest-head">
+          <div class="nest-head-left">
+            <span class="nest-badge" id="nest-badge">PERSON DETECTED</span>
+            <span class="nest-cam-name" id="nest-cam-name">Nest Camera</span>
+          </div>
+          <span class="nest-time" id="nest-time">—</span>
+        </div>
+        <div class="nest-video-wrap">
+          <video id="nest-video" autoplay playsinline muted></video>
+          <div class="nest-status-overlay" id="nest-status-overlay">Waking battery camera...</div>
+        </div>
+        <div class="nest-progress-track"><div class="nest-progress-fill" id="nest-progress-fill"></div></div>
+        <div class="nest-foot">
+          <span class="nest-foot-hint">Auto-closes to save camera battery</span>
+          <div class="nest-actions">
+            <button type="button" class="action-btn secondary" id="btn-nest-extend">+20s</button>
+            <button type="button" class="action-btn primary" id="btn-nest-dismiss">Dismiss</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tabbed Settings Modal -->
+    <div class="modal-backdrop hidden" id="settings-backdrop">
+      <div class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="settings-head">
+          <h2 id="settings-title">Display Settings</h2>
+          <button type="button" class="close-btn" id="btn-close-settings" aria-label="Close">✕</button>
+        </div>
+
+        <div class="settings-tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-tab="radar" role="tab">Radar</button>
+          <button type="button" class="tab-btn" data-tab="carousel" role="tab">Carousel</button>
+          <button type="button" class="tab-btn" data-tab="night" role="tab">Night &amp; UniFi</button>
+        </div>
+
+        <form id="settings-form" class="settings-form">
+          <div class="tab-pane active" data-pane="radar">
+            <div class="field-group">
+              <label for="preset-select">Quick Location Preset</label>
+              <select id="preset-select"></select>
+            </div>
+            <div class="field-group">
+              <label for="input-station">Station Title</label>
+              <input id="input-station" type="text" maxlength="32" required>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="input-lat">Latitude</label>
+                <input id="input-lat" type="number" step="0.0001" min="-85" max="85" required>
+              </div>
+              <div class="field-group">
+                <label for="input-lon">Longitude</label>
+                <input id="input-lon" type="number" step="0.0001" min="-180" max="180" required>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="input-radius">Range (NM)</label>
+                <input id="input-radius" type="number" min="5" max="250" step="1" required>
+              </div>
+              <div class="field-group">
+                <label for="input-poll">Poll Interval (s)</label>
+                <input id="input-poll" type="number" min="5" max="60" step="1" required>
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="input-units">Units</label>
+              <select id="input-units">
+                <option value="imperial">Imperial (ft, kt, °F, mi)</option>
+                <option value="metric">Metric (m, km/h, °C, km)</option>
+              </select>
+            </div>
+            <div class="divider"></div>
+            <div class="field-group">
+              <label for="input-wx-name">Weather Location Override <span class="hint-tag">(blank = radar center)</span></label>
+              <input id="input-wx-name" type="text" maxlength="48" placeholder="e.g. Patterson, CA">
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="input-wx-lat">Weather Lat</label>
+                <input id="input-wx-lat" type="number" step="0.0001" min="-85" max="85" placeholder="optional">
+              </div>
+              <div class="field-group">
+                <label for="input-wx-lon">Weather Lon</label>
+                <input id="input-wx-lon" type="number" step="0.0001" min="-180" max="180" placeholder="optional">
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-pane" data-pane="carousel">
+            <label class="check-row">
+              <input type="checkbox" id="chk-car-enabled">
+              <span>Auto-rotate screens</span>
+            </label>
+            <div class="field-group">
+              <label for="input-car-interval">Seconds per screen (10–300)</label>
+              <input id="input-car-interval" type="number" min="10" max="300" step="5">
+            </div>
+            <div class="field-group">
+              <label>Screens in Rotation</label>
+              <div class="screen-checks">
+                <label class="check-row"><input type="checkbox" name="car-screen" value="radar"><span>Air Radar</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="weather"><span>Weather &amp; Rain</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="space"><span>ISS &amp; Space Weather</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="network"><span>Pi &amp; Network</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="unifi"><span>UniFi Fleet</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="clock"><span>Night Clock</span></label>
+              </div>
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="chk-emergency">
+              <span>Auto-jump to Radar on emergency squawk</span>
+            </label>
+          </div>
+
+          <div class="tab-pane" data-pane="night">
+            <label class="check-row">
+              <input type="checkbox" id="chk-night-sched">
+              <span>Auto-lock Night Clock on schedule</span>
+            </label>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="input-night-start">Start (HH:MM)</label>
+                <input id="input-night-start" type="time">
+              </div>
+              <div class="field-group">
+                <label for="input-night-end">End (HH:MM)</label>
+                <input id="input-night-end" type="time">
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="input-night-bright">Night Clock Brightness (<span id="night-bright-val">45%</span>)</label>
+              <input id="input-night-bright" type="range" min="15" max="100" step="5">
+            </div>
+            <div class="divider"></div>
+            <label class="check-row">
+              <input type="checkbox" id="chk-unifi-enabled">
+              <span>Enable UniFi Integration API (optional)</span>
+            </label>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="input-unifi-url">Console URL</label>
+                <input id="input-unifi-url" type="text" placeholder="https://192.168.1.1">
+              </div>
+              <div class="field-group">
+                <label for="input-unifi-site">Site</label>
+                <input id="input-unifi-site" type="text" placeholder="default">
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="input-unifi-key">Read-only API Key <span id="unifi-key-hint" class="hint-tag"></span></label>
+              <input id="input-unifi-key" type="password" placeholder="Leave blank to keep existing" autocomplete="off">
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="chk-unifi-ssl">
+              <span>Verify TLS certificate</span>
+            </label>
+            <div class="divider"></div>
+            <div class="nest-settings-head">
+              <span class="tel-label">GOOGLE NEST CAMERA ALERTS</span>
+              <span class="hint-tag" id="nest-conn-status">Not linked</span>
+            </div>
+            <div class="field-row">
+              <button type="button" class="action-btn secondary" id="btn-nest-test">Test Alert Popup</button>
+              <span class="tel-sub" style="align-self:center">Run <code>setup-nest.sh</code> on Pi</span>
+            </div>
+          </div>
+
+          <div class="settings-note" id="settings-error"></div>
+
+          <div class="settings-actions">
+            <button type="button" class="action-btn secondary" id="btn-fullscreen">Fullscreen</button>
+            <button type="submit" class="action-btn primary">Save &amp; Apply</button>
+          </div>
+
+          <div class="settings-foot">
+            <span>adsb.fi · Open-Meteo · RainViewer · NOAA · ISS</span>
+            <span id="settings-host">—</span>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+  <script src="/panels.js"></script>
+</body>
+</html>
