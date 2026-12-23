@@ -84,8 +84,8 @@ async function handleRingEvent(cam, kind, source = "push") {
   const id = String(cam.id);
   const dk = `${id}:${kind}`;
   const lastMs = lastTriggerByCamKind.get(dk) || 0;
-  // Deduplicate push + cloud-poller triggers arriving for the same physical event.
-  if (Date.now() - lastMs < 15_000) {
+  // Deduplicate push + delayed cloud-poller triggers (Ring history can lag ~45s behind push).
+  if (Date.now() - lastMs < 75_000) {
     return;
   }
   lastTriggerByCamKind.set(dk, Date.now());

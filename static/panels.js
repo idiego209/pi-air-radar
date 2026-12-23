@@ -733,12 +733,16 @@
     const uplinksEl = document.getElementById("uf-uplinks");
     const fleetEl = document.getElementById("uf-fleet-grid");
     const splitEl = document.getElementById("uf-client-split");
+    const blockedEl = document.getElementById("uf-blocked");
+    const blockedSubEl = document.getElementById("uf-blocked-sub");
 
     if (!u.configured) {
       statusEl.textContent = "NOT SET";
       statusEl.style.color = "#facc15";
       subEl.textContent = "Configure in SET → Night & UniFi";
       bwEl.textContent = "—"; cliEl.textContent = "—"; devEl.textContent = "—";
+      if (blockedEl) blockedEl.textContent = "—";
+      if (blockedSubEl) blockedSubEl.textContent = "Ad Block · FW";
       uplinksEl.innerHTML = '<div class="unifi-empty">No UniFi console connected yet.</div>';
       fleetEl.innerHTML = "";
       return;
@@ -774,6 +778,19 @@
     updEl.style.color = u.updates_available > 0 ? "#facc15" : "#34d399";
     siteEl.textContent = `Site: ${u.site_name || "Default"}`;
 
+    const sec = u.security || {};
+    if (blockedEl) {
+      blockedEl.textContent = sec.blocked_24h != null ? Number(sec.blocked_24h).toLocaleString() : "—";
+      blockedEl.className = "kpi-big " + ((sec.security_events_24h || 0) > 10 ? "amber" : "cyan");
+    }
+    if (blockedSubEl) {
+      const parts = [];
+      if (sec.adblock_pct != null) parts.push(`Ad ${sec.adblock_pct}%`);
+      if (sec.firewall_pct != null) parts.push(`FW ${sec.firewall_pct}%`);
+      if (sec.security_events_24h != null) parts.push(`${sec.security_events_24h} sec`);
+      blockedSubEl.textContent = parts.length ? parts.join(" · ") : "Ad Block · FW";
+    }
+
     document.getElementById("uf-bw-svg").innerHTML = sparklineSvg([
       { color: "#22d3ee", values: u.wan_rx_history || [] },
       { color: "#facc15", values: u.wan_tx_history || [] },
@@ -794,6 +811,39 @@
 
     fleetEl.innerHTML = devs.slice(0, 6).map((dv) => {
       const online = dv.state === "ONLINE" || dv.state === "CONNECTED";
+      if (dv.ups) {
+        const bp = dv.ups;
+        const batt = bp.battery_pct != null ? Math.round(bp.battery_pct) : null;
+        const loadW = bp.load_watts != null ? Math.round(bp.load_watts) : null;
+        const budgetW = bp.budget_watts != null ? Math.round(bp.budget_watts) : null;
+        const loadPct = (loadW != null && budgetW) ? Math.min(100, Math.round((loadW / budgetW) * 100)) : 0;
+        const voltTxt = bp.voltage_v != null ? `${bp.voltage_v.toFixed(1)}V` : "";
+        const remTxt = bp.runtime_min != null ? `~${bp.runtime_min}m rem` : "";
+        const modeTxt = bp.on_battery ? "ON BATT" : [voltTxt, remTxt].filter(Boolean).join(" · ") || "AC OK";
+        return `<div class="uf-dev-card ${online ? "" : "offline"} ${bp.on_battery ? "offline" : ""}">
+          <div>
+            <div class="uf-dev-head">
+              <span class="uf-dev-name"><i class="uf-dot ${online && !bp.on_battery ? "" : "off"}"></i>${escHtml(dv.name)}</span>
+              <span class="uf-fw ${dv.updatable ? "upd" : ""}">${dv.updatable ? "↑ " : ""}v${escHtml(dv.firmware || "?")}</span>
+            </div>
+            <div class="uf-dev-model">${escHtml(dv.model)} · ${bp.on_battery ? "Battery Power" : (bp.charging ? "AC · Charging" : "AC Online")}</div>
+          </div>
+          <div class="uf-dev-meters">
+            <div class="uf-mini-meter">
+              <div><span>BATT</span><span>${batt != null ? batt + "%" : "—"}</span></div>
+              <div class="uf-mini-track"><div class="uf-mini-fill batt ${batt != null && batt < 40 ? "warn" : ""}" style="width:${batt != null ? Math.max(3, batt) : 0}%"></div></div>
+            </div>
+            <div class="uf-mini-meter">
+              <div><span>LOAD</span><span>${loadW != null ? (budgetW ? `${loadW}/${budgetW}W` : `${loadW}W`) : "—"}</span></div>
+              <div class="uf-mini-track"><div class="uf-mini-fill load ${loadPct >= 80 ? "warn" : ""}" style="width:${Math.max(3, loadPct)}%"></div></div>
+            </div>
+          </div>
+          <div class="uf-dev-foot">
+            <span>${escHtml(modeTxt)}</span>
+            <span>${dv.uptime_sec ? "up " + fmtUptime(dv.uptime_sec) : dv.state}</span>
+          </div>
+        </div>`;
+      }
       const cpu = dv.cpu_pct != null ? Math.round(dv.cpu_pct) : null;
       const mem = dv.mem_pct != null ? Math.round(dv.mem_pct) : null;
       return `<div class="uf-dev-card ${online ? "" : "offline"}">

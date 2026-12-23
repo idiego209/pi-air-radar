@@ -1120,6 +1120,12 @@ html, body {
   display: grid;
   grid-template-rows: auto 0.92fr 1.18fr;
 }
+.uf-kpis {
+  grid-template-columns: repeat(5, 1fr);
+}
+.kpi-big.amber { color: #facc15; }
+.uf-mini-fill.batt { background: linear-gradient(90deg, #10b981, #34d399); }
+.uf-mini-fill.load { background: linear-gradient(90deg, #06b6d4, #22d3ee); }
 
 .uf-uplinks {
   flex: 1 1 auto;

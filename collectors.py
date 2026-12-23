@@ -69,6 +69,19 @@ def _http_get_json(url: str, timeout: float = 10.0, headers: dict[str, str] | No
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _http_post_json(url: str, body: dict[str, Any], timeout: float = 10.0, headers: dict[str, str] | None = None, verify_ssl: bool = True) -> Any:
+    hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json", "Content-Type": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=hdrs, method="POST")
+    ctx = None
+    if not verify_ssl:
+        ctx = ssl._create_unverified_context()
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r_km = 6371.0
     p1 = math.radians(lat1)
@@ -574,6 +587,8 @@ class NetworkCollector:
         self._prev_net: tuple[float, int, int] | None = None
         self._last_ping_ts = 0.0
         self._last_unifi_ts = 0.0
+        self._last_unifi_sec_ts = 0.0
+        self._unifi_security: dict[str, Any] = {}
 
         self._cpu_total = 0.0
         self._cpu_cores: list[float] = []
@@ -828,8 +843,9 @@ class NetworkCollector:
             online_devs = sum(1 for d in dev_summaries if d["state"] in {"ONLINE", "CONNECTED"})
             updates_avail = sum(1 for d in dev_summaries if d["updatable"])
 
-            # Optional WAN health via legacy read-only stat/health (omits public WAN IP).
+            # Optional WAN health + UPS 2U battery/load via legacy read-only endpoints (omits public WAN IP / MACs).
             wan_info: dict[str, Any] = {}
+            ups_info: dict[str, Any] | None = None
             site_ref = str(site.get("internalReference") or target_ref or "default")
             try:
                 health_resp = _http_get_json(
@@ -859,6 +875,85 @@ class NetworkCollector:
             except Exception:
                 pass
 
+            try:
+                dev_raw = _http_get_json(
+                    f"{base}/proxy/network/api/s/{urllib.parse.quote(site_ref)}/stat/device",
+                    timeout=6.0,
+                    headers=headers,
+                    verify_ssl=verify_ssl,
+                )
+                for rd in (dev_raw.get("data") if isinstance(dev_raw, dict) else []) or []:
+                    vbms = rd.get("vbms_table")
+                    if isinstance(vbms, dict) and isinstance(vbms.get("battpool"), dict):
+                        bp = vbms["battpool"]
+                        rem_s = _safe_float(bp.get("timeToRemain"))
+                        ups_info = {
+                            "battery_pct": _safe_float(bp.get("batteryLevel")),
+                            "load_watts": _safe_float(bp.get("device_total_power_output")),
+                            "budget_watts": _safe_float(bp.get("device_total_power_budget")),
+                            "voltage_v": round(_safe_float(bp.get("device_output_voltage")) or 0.0, 1) if bp.get("device_output_voltage") is not None else None,
+                            "runtime_min": int(round(rem_s / 60.0)) if rem_s is not None and rem_s > 0 else None,
+                            "on_battery": bool(vbms.get("is_battery_mode", False)),
+                            "charging": bool(bp.get("ischarging", False)),
+                        }
+                        break
+            except Exception:
+                pass
+
+            if ups_info:
+                for ds in dev_summaries:
+                    if "ups" in (ds["model"] + " " + ds["name"]).lower() or ds["model"].upper() == "USWDA25":
+                        ds["ups"] = ups_info
+
+            # Poll 24h blocked flows & security log counts every 60s to keep UDM load minimal.
+            now_s = time.time()
+            if (now_s - self._last_unifi_sec_ts) >= 60.0 or not self._unifi_security:
+                self._last_unifi_sec_ts = now_s
+                sec_info = dict(self._unifi_security)
+                now_ms = int(now_s * 1000)
+                day_ms = now_ms - 86400 * 1000
+                try:
+                    tf_resp = _http_post_json(
+                        f"{base}/proxy/network/v2/api/site/{urllib.parse.quote(site_ref)}/traffic-flows",
+                        {"timestampFrom": day_ms, "timestampTo": now_ms, "pageSize": 100, "action": ["blocked"]},
+                        timeout=6.0,
+                        headers=headers,
+                        verify_ssl=verify_ssl,
+                    )
+                    if isinstance(tf_resp, dict):
+                        total_b = int(tf_resp.get("total_element_count") or 0)
+                        rows = tf_resp.get("data") or []
+                        ad_c = 0
+                        fw_c = 0
+                        for row in rows:
+                            pols = row.get("policies") or []
+                            types = {str(p.get("type") or p.get("internal_type") or "").upper() for p in pols if isinstance(p, dict)}
+                            if "AD_BLOCKING" in types:
+                                ad_c += 1
+                            else:
+                                fw_c += 1
+                        sample_n = ad_c + fw_c
+                        sec_info["blocked_24h"] = total_b
+                        sec_info["adblock_pct"] = int(round((ad_c / sample_n) * 100)) if sample_n else None
+                        sec_info["firewall_pct"] = int(round((fw_c / sample_n) * 100)) if sample_n else None
+                except Exception:
+                    pass
+                try:
+                    sl_resp = _http_post_json(
+                        f"{base}/proxy/network/v2/api/site/{urllib.parse.quote(site_ref)}/system-log/count",
+                        {"timestampFrom": day_ms, "timestampTo": now_ms},
+                        timeout=5.0,
+                        headers=headers,
+                        verify_ssl=verify_ssl,
+                    )
+                    if isinstance(sl_resp, dict):
+                        cats = sl_resp.get("categories") or []
+                        sec_cat = next((c for c in cats if str(c.get("name") or "").upper() == "SECURITY"), {})
+                        sec_info["security_events_24h"] = int(sec_cat.get("count") or 0)
+                except Exception:
+                    pass
+                self._unifi_security = sec_info
+
             with self._lock:
                 self._unifi_state = {
                     "configured": True,
@@ -871,6 +966,8 @@ class NetworkCollector:
                     "devices_online": online_devs,
                     "updates_available": updates_avail,
                     "wan": wan_info,
+                    "ups": ups_info,
+                    "security": dict(self._unifi_security),
                     "wan_rx_history": list(self._unifi_rx_hist),
                     "wan_tx_history": list(self._unifi_tx_hist),
                     "devices": dev_summaries,
