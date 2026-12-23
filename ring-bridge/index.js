@@ -13,7 +13,12 @@ const MAX_STREAM_MS = 65_000;
 let ringApi = null;
 const camerasById = new Map();
 const snapshotCache = new Map(); // id -> { buf, ts }
+const seenEventKeys = new Set();
+const lastTriggerByCamKind = new Map(); // `${id}:${kind}` -> ms
 let activeSession = null;
+let eventPollTimer = null;
+const EVENT_POLL_MS = 5_000;
+const MAX_EVENT_AGE_MS = 90_000;
 let state = {
   configured: false,
   ok: false,
@@ -72,9 +77,17 @@ async function fetchSnapshot(cam, forceFresh = false) {
   return buf;
 }
 
-async function handleRingEvent(cam, kind) {
+async function handleRingEvent(cam, kind, source = "push") {
   const id = String(cam.id);
+  const dk = `${id}:${kind}`;
+  const lastMs = lastTriggerByCamKind.get(dk) || 0;
+  // Deduplicate push + cloud-poller triggers arriving for the same physical event.
+  if (Date.now() - lastMs < 15_000) {
+    return;
+  }
+  lastTriggerByCamKind.set(dk, Date.now());
   state.lastEventAt = Date.now() / 1000;
+  console.log(`[ring] Triggering ${kind} for ${cam.name} (via ${source})`);
   let hasSnapshot = false;
   try {
     await fetchSnapshot(cam, true);
@@ -91,6 +104,35 @@ async function handleRingEvent(cam, kind) {
     timestamp: Date.now() / 1000,
     has_snapshot: hasSnapshot,
   });
+}
+
+async function pollCloudEvents(seedOnly = false) {
+  for (const cam of camerasById.values()) {
+    try {
+      const resp = await cam.getEvents({ limit: 3 });
+      const events = resp?.events || [];
+      for (const ev of events) {
+        const rawKind = String(ev?.kind || "").toLowerCase();
+        if (rawKind !== "motion" && rawKind !== "ding") continue;
+        const createdMs = ev?.created_at ? Date.parse(ev.created_at) : 0;
+        const key = `${cam.id}:${rawKind}:${ev?.ding_id_str || ev?.created_at || ""}`;
+        if (!key || seenEventKeys.has(key)) continue;
+        seenEventKeys.add(key);
+        if (seenEventKeys.size > 300) {
+          const oldest = seenEventKeys.values().next().value;
+          seenEventKeys.delete(oldest);
+        }
+        if (seedOnly) continue;
+        if (createdMs && Date.now() - createdMs > MAX_EVENT_AGE_MS) continue;
+        await handleRingEvent(cam, rawKind, "cloud-poll");
+      }
+    } catch (err) {
+      // Keep quiet on transient network hiccups.
+      if (seedOnly) {
+        console.warn(`[ring] Initial event seed failed for ${cam.name}:`, err?.message || err);
+      }
+    }
+  }
 }
 
 async function initRing() {
@@ -144,6 +186,11 @@ async function initRing() {
       camerasById.set(id, cam);
       console.log(`[ring] Subscribed to ${cam.isDoorbot ? "doorbell" : "camera"}: ${cam.name} (id=${id}, batt=${cam.batteryLevel ?? "?"}%)`);
 
+      cam.onNewNotification.subscribe((n) => {
+        const cat = n?.android_config?.category || n?.data?.event?.ding?.subtype || "unknown";
+        console.log(`[ring] push notification on ${cam.name}: category=${cat}`);
+      });
+
       cam.onDoorbellPressed.subscribe(() => {
         console.log(`[ring] Doorbell pressed: ${cam.name}`);
         handleRingEvent(cam, "ding");
@@ -158,8 +205,14 @@ async function initRing() {
     }
 
     updateDeviceList();
+    // Seed existing Ring cloud history so restarts never replay old events, then poll every 5s
+    // as a zero-battery-drain fallback alongside FCM push notifications.
+    await pollCloudEvents(true);
+    clearInterval(eventPollTimer);
+    eventPollTimer = setInterval(() => { pollCloudEvents(false); }, EVENT_POLL_MS);
     state.ok = true;
     state.error = null;
+    console.log("[ring] Push listener + 5s cloud event fallback active.");
   } catch (err) {
     state.ok = false;
     state.error = String(err?.message || err).slice(0, 120);
@@ -241,6 +294,27 @@ const server = http.createServer(async (req, res) => {
     updateDeviceList();
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(state));
+    return;
+  }
+
+  if (req.method === "GET" && p === "/events") {
+    try {
+      const all = [];
+      for (const cam of camerasById.values()) {
+        const ev = await cam.getEvents({ limit: 5 });
+        all.push({
+          id: String(cam.id),
+          name: cam.name,
+          motion_enabled: cam.data?.settings?.motion_detection_enabled,
+          events: (ev?.events || []).map((e) => ({ kind: e.kind, created_at: e.created_at, cv_properties: e.cv_properties })),
+        });
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(all));
+    } catch (err) {
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: String(err?.message || err) }));
+    }
     return;
   }
 
