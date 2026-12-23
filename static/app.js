@@ -51,7 +51,10 @@
     nightOverrideActive: false,
     lastEmergencyKey: null,
     radarRafActive: false,
+    radarFrameTimer: null,
   };
+  const RADAR_TARGET_FPS = 24;
+  const RADAR_FRAME_MS = 1000 / RADAR_TARGET_FPS;
 
   const els = {
     app: document.getElementById("app"),
@@ -403,8 +406,9 @@
     els.btnPlayPause.title = running ? "Pause rotation (Space)" : "Resume rotation (Space)";
   }
 
-  function tickCarousel(nowMs) {
-    const dtMs = Math.min(250, Math.max(0, nowMs - state.carouselLastTick));
+  function tickCarousel() {
+    const nowMs = performance.now();
+    const dtMs = Math.min(1000, Math.max(0, nowMs - state.carouselLastTick));
     state.carouselLastTick = nowMs;
     const car = state.config && state.config.carousel;
     const settingsOpen = !els.settingsBackdrop.classList.contains("hidden");
@@ -436,7 +440,6 @@
         els.dockCountdown.textContent = state.nightOverrideActive ? "NIGHT" : "PAUSED";
       }
     }
-    requestAnimationFrame(tickCarousel);
   }
 
   /* ---------- Radar Canvas Sizing ---------- */
@@ -559,21 +562,37 @@
     ctx.restore();
   }
 
-  /* ---------- Radar Render Loop (pauses when off-slide to save Pi CPU) ---------- */
+  /* ---------- Radar Render Loop (capped at 24 fps & pauses off-slide to save Pi CPU) ---------- */
+  function scheduleNextRadarFrame() {
+    clearTimeout(state.radarFrameTimer);
+    if (state.activeSlide !== "radar") {
+      state.radarRafActive = false;
+      return;
+    }
+    state.radarFrameTimer = setTimeout(() => {
+      if (state.activeSlide !== "radar") {
+        state.radarRafActive = false;
+        return;
+      }
+      requestAnimationFrame(renderFrame);
+    }, RADAR_FRAME_MS);
+  }
+
   function startRadarLoop() {
     if (state.radarRafActive) return;
     state.radarRafActive = true;
-    state.lastFrameTs = performance.now();
+    state.lastFrameTs = performance.now() - RADAR_FRAME_MS;
     requestAnimationFrame(renderFrame);
   }
 
   function renderFrame(ts) {
     if (state.activeSlide !== "radar") {
       state.radarRafActive = false;
+      clearTimeout(state.radarFrameTimer);
       return;
     }
 
-    const dt = Math.min(0.1, (ts - state.lastFrameTs) / 1000);
+    const dt = Math.min(0.25, Math.max(0, (ts - state.lastFrameTs) / 1000));
     state.lastFrameTs = ts;
     state.sweepAngle = (state.sweepAngle + dt * 0.62) % (Math.PI * 2);
 
@@ -588,7 +607,7 @@
 
     if (!state.config || !state.data) {
       drawIdleGrid();
-      requestAnimationFrame(renderFrame);
+      scheduleNextRadarFrame();
       return;
     }
 
@@ -725,7 +744,7 @@
     ctx.beginPath(); ctx.arc(state.cx, state.cy, 2, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
 
-    requestAnimationFrame(renderFrame);
+    scheduleNextRadarFrame();
   }
 
   function drawIdleGrid() {
@@ -1331,5 +1350,6 @@
   fetchState();
   state.pollTimer = setInterval(fetchState, 3000);
   startRadarLoop();
-  requestAnimationFrame(tickCarousel);
+  state.carouselLastTick = performance.now();
+  setInterval(tickCarousel, 250);
 })();
