@@ -693,26 +693,29 @@
       return `<span class="svc-pill ${ok ? "" : "down"}">${k}: ${v}</span>`;
     }).join("");
 
-    // Optional UniFi card
-    const u = d.unifi || {};
-    const uBadge = document.getElementById("unifi-status");
-    const uBody = document.getElementById("unifi-body");
-    if (!u.configured) {
-      uBadge.textContent = "LOCAL ONLY";
-      uBadge.className = "kp-pill";
-      uBody.innerHTML = '<div class="unifi-empty">Connect your UniFi OS Console in <strong>SET → Night &amp; UniFi</strong> to show live client &amp; device counts alongside Pi telemetry.</div>';
-    } else if (u.ok) {
-      uBadge.textContent = (u.site_name || "CONNECTED").toUpperCase();
-      uBadge.className = "kp-pill";
-      uBody.innerHTML = `<div class="unifi-stats">
-        <div class="tel-cell"><span class="tel-label">CLIENTS</span><span class="tel-value" style="color:#22d3ee">${u.clients_total ?? "—"}</span></div>
-        <div class="tel-cell"><span class="tel-label">DEVICES</span><span class="tel-value" style="color:#34d399">${u.devices_online ?? "—"}/${u.devices_total ?? "—"}</span></div>
-        <div class="tel-cell"><span class="tel-label">STATUS</span><span class="tel-value" style="color:#34d399">ONLINE</span></div>
-      </div>`;
-    } else {
-      uBadge.textContent = "ERROR";
-      uBadge.className = "kp-pill storm";
-      uBody.innerHTML = `<div class="unifi-empty">UniFi API error: ${escHtml(u.error || "unreachable")}</div>`;
+    // Homelab server mini-card (UniFi has its own dedicated Slide 5)
+    const hl = d.homelab || {};
+    const hlBadge = document.getElementById("hl-status");
+    const hlBody = document.getElementById("hl-body");
+    if (hlBadge && hlBody) {
+      const svcsMap = hl.services || {};
+      const up = hl.up_count ?? 0;
+      const tot = hl.total_count ?? 0;
+      if (!hl.ok) {
+        hlBadge.textContent = "OFFLINE";
+        hlBadge.className = "kp-pill storm";
+        hlBody.innerHTML = `<div class="unifi-empty">${escHtml(hl.host || "192.168.1.111")} unreachable</div>`;
+      } else {
+        hlBadge.textContent = hl.rtt_ms != null ? `${up}/${tot} · ${hl.rtt_ms} MS` : `${up}/${tot} UP`;
+        hlBadge.className = up === tot ? "kp-pill" : "kp-pill storm";
+        const pills = Object.entries(svcsMap).map(([name, ok]) =>
+          `<span class="svc-pill ${ok ? "" : "down"}">${escHtml(name)}: ${ok ? "up" : "down"}</span>`
+        ).join("");
+        hlBody.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px;justify-content:center;height:100%;">
+          <div style="font-family:var(--font-mono);font-size:11px;color:#7ea0b4;">${escHtml(hl.host || "192.168.1.111")} · i5-10210U · Debian 13</div>
+          <div class="svc-pills">${pills}</div>
+        </div>`;
+      }
     }
     renderUnifiPage();
   }

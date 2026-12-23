@@ -589,6 +589,8 @@ class NetworkCollector:
         self._last_unifi_ts = 0.0
         self._last_unifi_sec_ts = 0.0
         self._unifi_security: dict[str, Any] = {}
+        self._last_homelab_ts = 0.0
+        self._homelab_state: dict[str, Any] = {"host": "192.168.1.111", "ok": False, "services": {}}
 
         self._cpu_total = 0.0
         self._cpu_cores: list[float] = []
@@ -983,6 +985,38 @@ class NetworkCollector:
                     "updated_at": time.time(),
                 }
 
+    def _probe_http(self, url: str, verify_ssl: bool = True, timeout: float = 1.6) -> bool:
+        ctx = None if verify_ssl else ssl._create_unverified_context()
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                return 200 <= resp.status < 500
+        except urllib.error.HTTPError as exc:
+            return 200 <= exc.code < 500
+        except Exception:
+            return False
+
+    def _poll_homelab(self) -> None:
+        host = "192.168.1.111"
+        rtt = _ping_rtt_ms(host, self._is_linux)
+        svcs = {
+            "HA": self._probe_http(f"http://{host}:8123"),
+            "Scrypted": self._probe_http(f"https://{host}:10443", verify_ssl=False),
+            "Homepage": self._probe_http(f"http://{host}:3000"),
+            "AdGuard": self._probe_http(f"http://{host}:8088") or self._probe_http(f"http://{host}:3080"),
+        }
+        up_count = sum(1 for v in svcs.values() if v)
+        with self._lock:
+            self._homelab_state = {
+                "host": host,
+                "ok": (rtt is not None) or (up_count > 0),
+                "rtt_ms": round(rtt, 1) if rtt is not None else None,
+                "services": svcs,
+                "up_count": up_count,
+                "total_count": len(svcs),
+                "updated_at": time.time(),
+            }
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             now = time.time()
@@ -1030,6 +1064,9 @@ class NetworkCollector:
             if (now - self._last_unifi_ts) >= self.UNIFI_INTERVAL_SEC:
                 self._last_unifi_ts = now
                 self._poll_unifi(cfg)
+            if (now - self._last_homelab_ts) >= 15.0:
+                self._last_homelab_ts = now
+                self._poll_homelab()
 
             with self._lock:
                 self._cpu_total = cpu_total
@@ -1107,5 +1144,6 @@ class NetworkCollector:
                     "dns_ms": self._dns_ms,
                 },
                 "unifi": dict(self._unifi_state),
+                "homelab": dict(self._homelab_state),
                 "updated_at": time.time(),
             }
