@@ -3,17 +3,34 @@ set -euo pipefail
 
 # Private local helper to link Google Nest Device Access (SDM) + Pub/Sub pull to Pi Air Radar.
 # Run directly on the Raspberry Pi via SSH — secrets never leave the device!
+# Pass --reauth to reuse existing project_id/client_id/client_secret/subscription and mint a fresh refresh_token.
 
 CREDS_FILE="/opt/pi-air-radar/data/nest-credentials.json"
 echo "=== Pi Air Radar — Google Nest Battery Camera Setup ==="
-echo "Credentials will be written ONLY to ${CREDS_FILE} (mode 0600)."
-echo ""
 
-read -r -p "Device Access Project ID (UUID from console.nest.google.com/device-access): " PROJECT_ID
-read -r -p "GCP OAuth Client ID (ends with .apps.googleusercontent.com): " CLIENT_ID
-read -r -s -p "GCP OAuth Client Secret (hidden): " CLIENT_SECRET
-echo ""
-read -r -p "GCP Pub/Sub Subscription (projects/<gcp-id>/subscriptions/<name>): " SUBSCRIPTION
+if [[ "${1:-}" == "--reauth" && -f "${CREDS_FILE}" ]]; then
+  echo "Reusing existing settings from ${CREDS_FILE} to mint a fresh refresh_token."
+  read -r PROJECT_ID CLIENT_ID CLIENT_SECRET SUBSCRIPTION < <(python3 - <<'PY'
+import json, pathlib
+d = json.loads(pathlib.Path("/opt/pi-air-radar/data/nest-credentials.json").read_text())
+print(d["project_id"].strip(), d["client_id"].strip(), d["client_secret"].strip(), d["subscription"].strip())
+PY
+)
+else
+  echo "Credentials will be written ONLY to ${CREDS_FILE} (mode 0600)."
+  echo ""
+  read -r -p "Device Access Project ID (UUID from console.nest.google.com/device-access): " PROJECT_ID
+  read -r -p "GCP OAuth Client ID (ends with .apps.googleusercontent.com): " CLIENT_ID
+  read -r -s -p "GCP OAuth Client Secret (hidden): " CLIENT_SECRET
+  echo ""
+  read -r -p "GCP Pub/Sub Subscription (projects/<gcp-id>/subscriptions/<name>): " SUBSCRIPTION
+fi
+
+# Trim accidental whitespace around pasted values.
+PROJECT_ID="$(printf '%s' "${PROJECT_ID}" | tr -d '[:space:]')"
+CLIENT_ID="$(printf '%s' "${CLIENT_ID}" | tr -d '[:space:]')"
+CLIENT_SECRET="$(printf '%s' "${CLIENT_SECRET}" | tr -d '[:space:]')"
+SUBSCRIPTION="$(printf '%s' "${SUBSCRIPTION}" | tr -d '[:space:]')"
 
 if [[ -z "${PROJECT_ID}" || -z "${CLIENT_ID}" || -z "${CLIENT_SECRET}" || -z "${SUBSCRIPTION}" ]]; then
   echo "All 4 values are required." >&2
@@ -65,7 +82,6 @@ access = tok.get("access_token")
 if not refresh or not access:
     raise SystemExit(f"Google did not return a refresh_token (response keys: {list(tok.keys())}). Make sure prompt=consent was included.")
 
-# Verify camera list immediately
 proj = os.environ["PROJECT_ID"].strip()
 dreq = urllib.request.Request(
     f"https://smartdevicemanagement.googleapis.com/v1/enterprises/{urllib.parse.quote(proj)}/devices",

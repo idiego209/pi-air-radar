@@ -1510,64 +1510,43 @@ html, body {
   padding-top: 8px;
 }
 
-/* ---------- Google Nest Camera Alert Overlay ---------- */
+/* ---------- Google Nest Camera Alert Overlay (Full-Screen) ---------- */
 .nest-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(2, 6, 10, 0.84);
-  backdrop-filter: blur(6px);
+  background: #000;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
+  padding: 0;
   z-index: 55;
 }
 .nest-card {
-  width: min(860px, 94vw);
-  background: #08121a;
-  border: 1px solid rgba(251, 146, 60, 0.55);
-  border-radius: 12px;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.78), 0 0 36px rgba(251, 146, 60, 0.16);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.nest-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 15px;
-  background: linear-gradient(180deg, #161d24 0%, #0b141c 100%);
-  border-bottom: 1px solid var(--border);
-}
-.nest-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.nest-badge {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: rgba(251, 146, 60, 0.2);
-  color: #fb923c;
-  border: 1px solid rgba(251, 146, 60, 0.5);
-  white-space: nowrap;
-}
-.nest-badge.chime { background: rgba(34, 211, 238, 0.18); color: var(--cyan); border-color: rgba(34, 211, 238, 0.45); }
-.nest-cam-name { font-size: 16px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nest-time { font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); white-space: nowrap; }
-.nest-video-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: 62vh;
-  background: #020508;
+  height: 100%;
+  background: #000;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+  display: block;
+}
+.nest-video-wrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  background: #000;
   display: flex;
   align-items: center;
   justify-content: center;
 }
-#nest-video { width: 100%; height: 100%; object-fit: cover; display: block; }
+#nest-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .nest-status-overlay {
   position: absolute;
   inset: 0;
@@ -1575,22 +1554,71 @@ html, body {
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 16px;
   color: var(--text-dim);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   background: rgba(2, 5, 8, 0.72);
 }
 .nest-status-overlay.hidden { display: none; }
-.nest-progress-track { height: 3px; background: rgba(56, 189, 248, 0.14); overflow: hidden; }
-.nest-progress-fill { height: 100%; width: 100%; background: linear-gradient(90deg, var(--orange), var(--cyan)); transition: width 150ms linear; }
-.nest-foot {
+.nest-head {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  background: #060e14;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(5, 11, 16, 0.72);
+  border: 1px solid rgba(251, 146, 60, 0.45);
+  backdrop-filter: blur(8px);
 }
-.nest-foot-hint { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+.nest-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.nest-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 4px 9px;
+  border-radius: 4px;
+  background: rgba(251, 146, 60, 0.24);
+  color: #fb923c;
+  border: 1px solid rgba(251, 146, 60, 0.55);
+  white-space: nowrap;
+}
+.nest-badge.chime { background: rgba(34, 211, 238, 0.22); color: var(--cyan); border-color: rgba(34, 211, 238, 0.5); }
+.nest-cam-name { font-size: 18px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); }
+.nest-time { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.nest-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  z-index: 4;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.nest-progress-fill { height: 100%; width: 100%; background: linear-gradient(90deg, var(--orange), var(--cyan)); transition: width 150ms linear; }
+.nest-foot {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(5, 11, 16, 0.68);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  backdrop-filter: blur(8px);
+}
+.nest-foot-hint { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
 .nest-actions { display: flex; gap: 8px; }
 .nest-settings-head { display: flex; justify-content: space-between; align-items: center; }
 
