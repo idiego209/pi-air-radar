@@ -4,5 +4,8 @@
   "type": "module",
   "dependencies": {
     "ring-client-api": "^14.3.0"
+  },
+  "overrides": {
+    "@eneris/push-receiver": "4.4.0"
   }
 }

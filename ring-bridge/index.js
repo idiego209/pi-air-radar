@@ -24,6 +24,9 @@ let state = {
   ok: false,
   error: null,
   lastEventAt: null,
+  lastPollAt: null,
+  lastPollError: null,
+  lastCloudEventAt: null,
   devices: [],
 };
 
@@ -107,13 +110,22 @@ async function handleRingEvent(cam, kind, source = "push") {
 }
 
 async function pollCloudEvents(seedOnly = false) {
+  let newestIso = state.lastCloudEventAt;
   for (const cam of camerasById.values()) {
     try {
       const resp = await cam.getEvents({ limit: 3 });
       const events = resp?.events || [];
+      state.lastPollAt = Date.now() / 1000;
+      if (state.lastPollError) {
+        console.log("[ring] Cloud event poll recovered.");
+        state.lastPollError = null;
+      }
       for (const ev of events) {
         const rawKind = String(ev?.kind || "").toLowerCase();
         if (rawKind !== "motion" && rawKind !== "ding") continue;
+        if (ev?.created_at && (!newestIso || ev.created_at > newestIso)) {
+          newestIso = ev.created_at;
+        }
         const createdMs = ev?.created_at ? Date.parse(ev.created_at) : 0;
         const key = `${cam.id}:${rawKind}:${ev?.ding_id_str || ev?.created_at || ""}`;
         if (!key || seenEventKeys.has(key)) continue;
@@ -127,12 +139,14 @@ async function pollCloudEvents(seedOnly = false) {
         await handleRingEvent(cam, rawKind, "cloud-poll");
       }
     } catch (err) {
-      // Keep quiet on transient network hiccups.
-      if (seedOnly) {
-        console.warn(`[ring] Initial event seed failed for ${cam.name}:`, err?.message || err);
+      const msg = String(err?.message || err).slice(0, 120);
+      if (seedOnly || msg !== state.lastPollError) {
+        console.warn(`[ring] Cloud event poll failed for ${cam.name}:`, msg);
       }
+      state.lastPollError = msg;
     }
   }
+  state.lastCloudEventAt = newestIso;
 }
 
 async function initRing() {
