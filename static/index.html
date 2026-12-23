@@ -506,13 +506,15 @@
           <span class="nest-time" id="nest-time">—</span>
         </div>
         <div class="nest-video-wrap">
+          <img id="nest-img" class="hidden" alt="Camera snapshot preview">
           <video id="nest-video" autoplay playsinline muted></video>
           <div class="nest-status-overlay" id="nest-status-overlay">Waking battery camera...</div>
         </div>
         <div class="nest-progress-track"><div class="nest-progress-fill" id="nest-progress-fill"></div></div>
         <div class="nest-foot">
-          <span class="nest-foot-hint">Auto-closes to save camera battery</span>
+          <span class="nest-foot-hint" id="nest-foot-hint">Auto-closes to save camera battery</span>
           <div class="nest-actions">
+            <button type="button" class="action-btn secondary hidden" id="btn-nest-live">Live View</button>
             <button type="button" class="action-btn secondary" id="btn-nest-extend">+20s</button>
             <button type="button" class="action-btn primary" id="btn-nest-dismiss">Dismiss</button>
           </div>
@@ -662,8 +664,16 @@
               <span class="hint-tag" id="nest-conn-status">Not linked</span>
             </div>
             <div class="field-row">
-              <button type="button" class="action-btn secondary" id="btn-nest-test">Test Alert Popup</button>
+              <button type="button" class="action-btn secondary" id="btn-nest-test">Test Nest Popup</button>
               <span class="tel-sub" style="align-self:center">Run <code>setup-nest.sh</code> on Pi</span>
+            </div>
+            <div class="nest-settings-head">
+              <span class="tel-label">RING BATTERY DOORBELL</span>
+              <span class="hint-tag" id="ring-conn-status">Not linked</span>
+            </div>
+            <div class="field-row">
+              <button type="button" class="action-btn secondary" id="btn-ring-test">Test Ring Popup</button>
+              <span class="tel-sub" style="align-self:center">Run <code>setup-ring.sh</code> on Pi</span>
             </div>
           </div>
 

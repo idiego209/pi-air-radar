@@ -35,6 +35,7 @@ EVENT_MAP = {
 EVENT_LABELS = {
     "person": "PERSON DETECTED",
     "chime": "DOORBELL CHIME",
+    "ding": "RING DOORBELL",
     "motion": "MOTION DETECTED",
     "sound": "SOUND DETECTED",
     "test": "TEST ALERT",
@@ -255,6 +256,7 @@ class NestManager:
                 self._alert_seq += 1
                 new_alert = {
                     "id": self._alert_seq,
+                    "source": "nest",
                     "device_id": dev_id,
                     "camera_name": cam["name"],
                     "room": cam.get("room") or "",
@@ -262,6 +264,9 @@ class NestManager:
                     "label": EVENT_LABELS.get(kind, kind.upper()),
                     "event_id": ev_id,
                     "webrtc": bool(cam.get("webrtc", True)),
+                    "has_snapshot": False,
+                    "live_stream": False,
+                    "battery_pct": None,
                     "timestamp": event_ts,
                     "expires_at": now + popup_sec,
                     "duration_sec": popup_sec,
@@ -399,25 +404,124 @@ class NestManager:
             if self._active_alert and (alert_id is None or self._active_alert["id"] == alert_id):
                 self._promote_next_alert(time.time())
 
-    def trigger_test_alert(self) -> dict[str, Any]:
+    def enqueue_ring_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Accepts a localhost-only Ring doorbell/motion event and shares the unified alert queue."""
+        dev_id = str(payload.get("device_id") or "").strip()
+        kind = str(payload.get("kind") or "").strip().lower()
+        name = str(payload.get("name") or "Ring Doorbell").strip()[:64]
+        battery_pct = payload.get("battery_pct")
+        if isinstance(battery_pct, (int, float)):
+            battery_pct = int(round(battery_pct))
+        else:
+            battery_pct = None
+        if not dev_id or kind not in {"ding", "motion"}:
+            raise ValueError("Invalid Ring event payload")
+
+        cfg = self._get_config()
+        ring_cfg = cfg.get("ring") or {}
+        nest_cfg = cfg.get("nest") or {}
+        allowed = set(ring_cfg.get("events") or ["ding", "motion"])
+        cooldown = max(15, int(ring_cfg.get("cooldown_sec") or 60))
+        popup_sec = max(10, min(60, int(ring_cfg.get("popup_duration_sec") or 20)))
+        suppress_sleep = bool(ring_cfg.get("suppress_during_sleep", True))
+        live_auto = bool(ring_cfg.get("ding_live_video", True)) if kind == "ding" else bool(ring_cfg.get("motion_live_video", False))
+
         now = time.time()
+        event_ts = float(payload.get("timestamp") or now)
+        is_suppressed = suppress_sleep and (
+            _display_is_asleep()
+            or _in_hhmm_window(nest_cfg.get("sleep_start", "23:30"), nest_cfg.get("sleep_end", "07:00"))
+        )
+        label = "RING DOORBELL" if kind == "ding" else "RING MOTION"
+        rec = {
+            "source": "ring",
+            "device_id": dev_id,
+            "camera_name": name,
+            "room": "Ring",
+            "kind": kind,
+            "label": label,
+            "timestamp": event_ts,
+            "suppressed": is_suppressed,
+        }
         with self._lock:
-            first_cam = next(iter(self._cameras.values()), None)
+            self._events.appendleft(rec)
+            if not ring_cfg.get("enabled", True) or kind not in allowed or is_suppressed:
+                return {"queued": False, "suppressed": is_suppressed}
+            key = f"ring:{dev_id}:{kind}"
+            # Never suppress an actual doorbell press behind motion cooldown!
+            if kind != "ding":
+                if now - self._last_alert_ts_by_cam.get(key, 0.0) < cooldown:
+                    return {"queued": False, "cooldown": True}
+            self._last_alert_ts_by_cam[key] = now
             self._alert_seq += 1
-            self._active_alert = {
+            alert = {
                 "id": self._alert_seq,
-                "device_id": first_cam["id"] if first_cam else "test",
-                "camera_name": first_cam["name"] if first_cam else "Demo Nest Cam",
-                "room": first_cam.get("room", "") if first_cam else "Front Yard",
-                "kind": "test",
-                "label": EVENT_LABELS["test"],
+                "source": "ring",
+                "device_id": dev_id,
+                "camera_name": name,
+                "room": "",
+                "kind": kind,
+                "label": label,
                 "event_id": "",
                 "webrtc": False,
-                "timestamp": now,
-                "expires_at": now + 12.0,
-                "duration_sec": 12,
-                "simulated": True,
+                "has_snapshot": bool(payload.get("has_snapshot", True)),
+                "live_stream": live_auto,
+                "battery_pct": battery_pct,
+                "timestamp": event_ts,
+                "expires_at": now + popup_sec,
+                "duration_sec": popup_sec,
+                "simulated": False,
             }
+            # Doorbell press preempts queued motion; otherwise queue cleanly.
+            if kind == "ding" or not (self._active_alert and now < self._active_alert["expires_at"]):
+                self._active_alert = alert
+            else:
+                self._alert_queue.append(alert)
+            return {"queued": True, "alert_id": alert["id"]}
+
+    def trigger_test_alert(self, source: str = "nest") -> dict[str, Any]:
+        now = time.time()
+        with self._lock:
+            self._alert_seq += 1
+            if source == "ring":
+                self._active_alert = {
+                    "id": self._alert_seq,
+                    "source": "ring",
+                    "device_id": "test",
+                    "camera_name": "Front Door (Ring)",
+                    "room": "",
+                    "kind": "ding",
+                    "label": "RING DOORBELL (TEST)",
+                    "event_id": "",
+                    "webrtc": False,
+                    "has_snapshot": False,
+                    "live_stream": False,
+                    "battery_pct": 84,
+                    "timestamp": now,
+                    "expires_at": now + 12.0,
+                    "duration_sec": 12,
+                    "simulated": True,
+                }
+            else:
+                first_cam = next(iter(self._cameras.values()), None)
+                self._active_alert = {
+                    "id": self._alert_seq,
+                    "source": "nest",
+                    "device_id": first_cam["id"] if first_cam else "test",
+                    "camera_name": first_cam["name"] if first_cam else "Demo Nest Cam",
+                    "room": first_cam.get("room", "") if first_cam else "Front Yard",
+                    "kind": "test",
+                    "label": EVENT_LABELS["test"],
+                    "event_id": "",
+                    "webrtc": False,
+                    "has_snapshot": False,
+                    "live_stream": False,
+                    "battery_pct": None,
+                    "timestamp": now,
+                    "expires_at": now + 12.0,
+                    "duration_sec": 12,
+                    "simulated": True,
+                }
             return dict(self._active_alert)
 
     def get_state(self) -> dict[str, Any]:

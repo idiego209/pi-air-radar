@@ -946,10 +946,14 @@
       badge: document.getElementById("nest-badge"),
       name: document.getElementById("nest-cam-name"),
       time: document.getElementById("nest-time"),
+      img: document.getElementById("nest-img"),
       video: document.getElementById("nest-video"),
+      liveBtn: document.getElementById("btn-nest-live"),
+      hint: document.getElementById("nest-foot-hint"),
       status: document.getElementById("nest-status-overlay"),
       progress: document.getElementById("nest-progress-fill"),
       connLabel: document.getElementById("nest-conn-status"),
+      ringLabel: document.getElementById("ring-conn-status"),
     };
   }
 
@@ -963,6 +967,11 @@
     }
     const v = document.getElementById("nest-video");
     if (v) v.srcObject = null;
+    const im = document.getElementById("nest-img");
+    if (im) {
+      im.src = "";
+      im.classList.add("hidden");
+    }
     if (devId && sessId) {
       try {
         await fetch("/api/nest/webrtc/stop", {
@@ -1056,14 +1065,53 @@
     nestState.deadlineMs = Date.now() + nestState.durationMs;
 
     e.badge.textContent = alert.label || "CAMERA ALERT";
-    e.badge.className = "nest-badge" + (alert.kind === "chime" ? " chime" : "");
-    e.name.textContent = alert.room && alert.room !== alert.camera_name ? `${alert.camera_name} · ${alert.room}` : alert.camera_name;
+    e.badge.className = "nest-badge" + (alert.kind === "chime" || alert.kind === "ding" ? " chime" : "");
+    const baseName = alert.room && alert.room !== alert.camera_name ? `${alert.camera_name} · ${alert.room}` : alert.camera_name;
+    e.name.textContent = alert.battery_pct != null ? `${baseName}  ·  ${alert.battery_pct}%` : baseName;
     const d = new Date((alert.timestamp || Date.now() / 1000) * 1000);
     e.time.textContent = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
     e.overlay.classList.remove("hidden");
 
     const isKioskLocal = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
-    if (alert.webrtc && !alert.simulated && isKioskLocal) {
+    if (e.liveBtn) e.liveBtn.classList.add("hidden");
+    e.video.classList.remove("hidden");
+    if (e.img) e.img.classList.add("hidden");
+
+    if (alert.source === "ring" && !alert.simulated) {
+      e.video.classList.add("hidden");
+      e.img.classList.remove("hidden");
+      e.status.classList.remove("hidden");
+      e.status.textContent = "Loading Ring preview...";
+      const snapUrl = `/api/ring/snapshot/${encodeURIComponent(alert.device_id)}?t=${Date.now()}`;
+      e.img.onload = () => { e.status.classList.add("hidden"); };
+      e.img.onerror = () => { if (!alert.live_stream) e.status.textContent = "Ring snapshot unavailable"; };
+      e.img.src = snapUrl;
+
+      if (alert.live_stream && isKioskLocal) {
+        if (e.hint) e.hint.textContent = "Doorbell ring — live video auto-closes to save battery";
+        // Give instant snapshot ~0.6s head start, then upgrade straight to live MJPEG stream.
+        const activeId = alert.id;
+        setTimeout(() => {
+          if (nestState.activeAlertId !== activeId) return;
+          const liveUrl = `/api/ring/live/${encodeURIComponent(alert.device_id)}?t=${Date.now()}`;
+          e.img.src = liveUrl;
+        }, 650);
+      } else {
+        if (e.hint) e.hint.textContent = "Snapshot preview (saves Ring battery) — tap Live View to stream";
+        if (e.liveBtn) {
+          e.liveBtn.classList.remove("hidden");
+          e.liveBtn.onclick = () => {
+            e.liveBtn.classList.add("hidden");
+            e.status.classList.remove("hidden");
+            e.status.textContent = "Starting Ring live stream...";
+            nestState.deadlineMs = Date.now() + 25000;
+            nestState.durationMs = 25000;
+            e.img.src = `/api/ring/live/${encodeURIComponent(alert.device_id)}?t=${Date.now()}`;
+          };
+        }
+      }
+    } else if (alert.webrtc && !alert.simulated && isKioskLocal) {
+      if (e.hint) e.hint.textContent = "Auto-closes to save camera battery";
       startNestWebRtc(alert.device_id);
     } else if (alert.webrtc && !alert.simulated) {
       e.status.classList.remove("hidden");
@@ -1105,17 +1153,40 @@
     }
   }
 
+  async function pollRingStatus() {
+    const data = await fetchJson("/api/ring/status");
+    const e = nestEls();
+    if (!data || !e.ringLabel) return;
+    if (!data.configured) {
+      e.ringLabel.textContent = "Not linked yet";
+      e.ringLabel.style.color = "#7ea0b4";
+    } else if (data.ok) {
+      e.ringLabel.textContent = `Live (${(data.devices || []).length} cam)`;
+      e.ringLabel.style.color = "#34d399";
+    } else {
+      e.ringLabel.textContent = data.error || "Auth error";
+      e.ringLabel.style.color = "#f87171";
+    }
+  }
+
   const dismissBtn = document.getElementById("btn-nest-dismiss");
   const extendBtn = document.getElementById("btn-nest-extend");
   const testBtn = document.getElementById("btn-nest-test");
+  const ringTestBtn = document.getElementById("btn-ring-test");
   if (dismissBtn) dismissBtn.addEventListener("click", () => closeNestOverlay(true));
   if (extendBtn) extendBtn.addEventListener("click", () => { nestState.deadlineMs += 20000; nestState.durationMs = Math.max(nestState.durationMs, nestState.deadlineMs - Date.now()); });
   if (testBtn) testBtn.addEventListener("click", async () => {
     await fetch("/api/nest/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     pollNest();
   });
+  if (ringTestBtn) ringTestBtn.addEventListener("click", async () => {
+    await fetch("/api/ring/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    pollNest();
+  });
   window.addEventListener("beforeunload", () => { stopNestStream(); });
 
   pollNest();
+  pollRingStatus();
   setInterval(pollNest, 2500);
+  setInterval(pollRingStatus, 15000);
 })();

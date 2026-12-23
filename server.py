@@ -40,6 +40,8 @@ USER_AGENT = "PiAirRadar/1.0 (+local-raspberry-pi-display)"
 
 CALLSIGN_ROUTE_RE = re.compile(r"^[A-Z]{3}\d[A-Z0-9]{0,3}$")
 HEX_RE = re.compile(r"^[0-9a-fA-F]{4,8}$")
+RING_ID_RE = re.compile(r"^[0-9]{3,24}$")
+RING_BRIDGE_URL = "http://127.0.0.1:8081"
 
 # Built-in reference airports for regional radar context (extended with route endpoints).
 PRESET_AIRPORTS = [
@@ -139,6 +141,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "sleep_start": "23:30",
         "sleep_end": "07:00",
     },
+    "ring": {
+        "enabled": True,
+        "events": ["ding", "motion"],
+        "ding_live_video": True,
+        "motion_live_video": False,
+        "cooldown_sec": 60,
+        "popup_duration_sec": 20,
+        "suppress_during_sleep": True,
+    },
 }
 
 
@@ -203,6 +214,7 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
         "unifi": dict(DEFAULT_CONFIG["unifi"], **(src.get("unifi") or {})),
         "weather_location": dict(DEFAULT_CONFIG["weather_location"], **(src.get("weather_location") or {})),
         "nest": dict(DEFAULT_CONFIG["nest"], **(src.get("nest") or {})),
+        "ring": dict(DEFAULT_CONFIG["ring"], **(src.get("ring") or {})),
     }
     if "station_name" in raw:
         name = str(raw["station_name"]).strip()[:32]
@@ -891,7 +903,7 @@ def make_handler(engine: RadarEngine):
 
         def log_message(self, format: str, *args: Any) -> None:
             # Keep logs concise on Raspberry Pi journald.
-            if args and str(args[0]).startswith(("GET /api/state", "GET /api/tile", "GET /api/rain", "GET /api/health", "GET /api/weather", "GET /api/space", "GET /api/network", "GET /api/nest/status")):
+            if args and str(args[0]).startswith(("GET /api/state", "GET /api/tile", "GET /api/rain", "GET /api/health", "GET /api/weather", "GET /api/space", "GET /api/network", "GET /api/nest/status", "GET /api/ring/status")):
                 return
             sys.stderr.write("%s - %s\n" % (self.address_string(), format % args))
 
@@ -929,6 +941,53 @@ def make_handler(engine: RadarEngine):
                 return
             if path == "/api/nest/status":
                 self._send_json(200, engine.nest.get_state())
+                return
+            if path == "/api/ring/status":
+                try:
+                    with urllib.request.urlopen(f"{RING_BRIDGE_URL}/status", timeout=2.5) as r:
+                        self._send_bytes(200, r.read(), "application/json; charset=utf-8")
+                except Exception:
+                    self._send_json(200, {"configured": False, "ok": False, "devices": [], "error": None})
+                return
+            if path.startswith("/api/ring/snapshot/"):
+                dev_id = path[len("/api/ring/snapshot/"):].strip("/")
+                if not RING_ID_RE.match(dev_id):
+                    self._send_bytes(400, b"", "text/plain")
+                    return
+                try:
+                    with urllib.request.urlopen(f"{RING_BRIDGE_URL}/snapshot/{dev_id}", timeout=12.0) as r:
+                        data = r.read()
+                        self._send_bytes(200, data, "image/jpeg", cache_control="no-store")
+                except Exception:
+                    self._send_bytes(502, b"", "text/plain")
+                return
+            if path.startswith("/api/ring/live/"):
+                dev_id = path[len("/api/ring/live/"):].strip("/")
+                if not RING_ID_RE.match(dev_id):
+                    self._send_bytes(400, b"", "text/plain")
+                    return
+                try:
+                    upstream = urllib.request.urlopen(f"{RING_BRIDGE_URL}/live/{dev_id}", timeout=18.0)
+                except Exception:
+                    self._send_bytes(502, b"", "text/plain")
+                    return
+                try:
+                    ctype = upstream.headers.get("Content-Type") or "multipart/x-mixed-replace; boundary=frame"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    while True:
+                        chunk = upstream.read(8192)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    upstream.close()
                 return
             if path == "/api/config":
                 self._send_json(200, {"config": public_config(engine.get_config()), "presets": STATION_PRESETS})
@@ -1043,7 +1102,20 @@ def make_handler(engine: RadarEngine):
                 self._send_json(200, {"ok": True})
                 return
             if parsed.path == "/api/nest/test":
-                self._send_json(200, {"ok": True, "alert": engine.nest.trigger_test_alert()})
+                self._send_json(200, {"ok": True, "alert": engine.nest.trigger_test_alert("nest")})
+                return
+            if parsed.path == "/api/ring/test":
+                self._send_json(200, {"ok": True, "alert": engine.nest.trigger_test_alert("ring")})
+                return
+            if parsed.path == "/api/ring/event":
+                if self.client_address[0] not in {"127.0.0.1", "::1"}:
+                    self._send_json(403, {"error": "Localhost only"})
+                    return
+                try:
+                    res = engine.nest.enqueue_ring_event(raw)
+                    self._send_json(200, {"ok": True, **res})
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
                 return
             self._send_json(404, {"error": "Not found"})
 

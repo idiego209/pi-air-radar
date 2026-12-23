@@ -1,0 +1,8 @@
+{
+  "name": "pi-air-radar-ring-bridge",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ring-client-api": "^14.3.0"
+  }
+}
