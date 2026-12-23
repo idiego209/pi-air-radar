@@ -52,6 +52,7 @@
     lastEmergencyKey: null,
     radarRafActive: false,
     radarFrameTimer: null,
+    bgGrad: null,
   };
   const RADAR_TARGET_FPS = 24;
   const RADAR_FRAME_MS = 1000 / RADAR_TARGET_FPS;
@@ -463,6 +464,11 @@
     state.cx = state.width / 2;
     state.cy = topPad + availH / 2;
     state.radiusPx = Math.max(85, Math.min(availW, availH) * 0.455);
+    const bgGrad = ctx.createRadialGradient(state.cx, state.cy, state.radiusPx * 0.1, state.cx, state.cy, Math.max(state.width, state.height) * 0.72);
+    bgGrad.addColorStop(0, "#0a1a26");
+    bgGrad.addColorStop(0.65, "#060d13");
+    bgGrad.addColorStop(1, "#030608");
+    state.bgGrad = bgGrad;
     updateProjectionScale();
   }
 
@@ -520,8 +526,6 @@
     ctx.rotate(hdgRad + Math.PI / 2);
     ctx.scale(size, size);
     ctx.fillStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = isSelected ? 10 : 5;
 
     if (ac.ac_class === "heli") {
       ctx.beginPath();
@@ -598,11 +602,7 @@
 
     ctx.clearRect(0, 0, state.width, state.height);
 
-    const bgGrad = ctx.createRadialGradient(state.cx, state.cy, state.radiusPx * 0.1, state.cx, state.cy, Math.max(state.width, state.height) * 0.72);
-    bgGrad.addColorStop(0, "#0a1a26");
-    bgGrad.addColorStop(0.65, "#060d13");
-    bgGrad.addColorStop(1, "#030608");
-    ctx.fillStyle = bgGrad;
+    ctx.fillStyle = state.bgGrad || "#060d13";
     ctx.fillRect(0, 0, state.width, state.height);
 
     if (!state.config || !state.data) {
