@@ -145,7 +145,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "enabled": True,
         "events": ["ding", "motion"],
         "ding_live_video": True,
-        "motion_live_video": False,
+        "motion_live_video": True,
         "cooldown_sec": 60,
         "popup_duration_sec": 20,
         "suppress_during_sleep": True,
@@ -339,6 +339,27 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
             valid_ev = {"person", "chime", "motion", "sound"}
             chosen = list(dict.fromkeys(str(e) for e in n_raw["events"] if str(e) in valid_ev))
             nest["events"] = chosen or ["person", "chime"]
+
+    if isinstance(raw.get("ring"), dict):
+        r_raw = raw["ring"]
+        ring = cfg["ring"]
+        for key in ("enabled", "ding_live_video", "motion_live_video", "suppress_during_sleep"):
+            if key in r_raw:
+                ring[key] = bool(r_raw[key])
+        if "cooldown_sec" in r_raw:
+            cd = safe_int(r_raw["cooldown_sec"])
+            if cd is None or not (15 <= cd <= 600):
+                raise ValueError("Ring cooldown must be between 15 and 600 seconds.")
+            ring["cooldown_sec"] = cd
+        if "popup_duration_sec" in r_raw:
+            pd = safe_int(r_raw["popup_duration_sec"])
+            if pd is None or not (10 <= pd <= 60):
+                raise ValueError("Popup duration must be between 10 and 60 seconds.")
+            ring["popup_duration_sec"] = pd
+        if isinstance(r_raw.get("events"), list):
+            valid_rev = {"ding", "motion"}
+            chosen = list(dict.fromkeys(str(e) for e in r_raw["events"] if str(e) in valid_rev))
+            ring["events"] = chosen or ["ding", "motion"]
     return cfg
 
 

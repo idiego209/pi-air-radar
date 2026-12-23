@@ -248,6 +248,7 @@ async function handleLiveMjpeg(cam, req, res) {
     closed = true;
     clearTimeout(hardTimer);
     if (session) {
+      console.log(`[ring] Stopping live stream for ${cam.name}`);
       try { session.stop(); } catch { /* ignore */ }
       if (activeSession === session) activeSession = null;
       session = null;
@@ -271,6 +272,7 @@ async function handleLiveMjpeg(cam, req, res) {
       session.stop();
       return;
     }
+    console.log(`[ring] Live stream started for ${cam.name}`);
     activeSession = session;
     session.onCallEnded.subscribe(cleanup);
 

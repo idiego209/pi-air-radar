@@ -969,7 +969,7 @@
     if (v) v.srcObject = null;
     const im = document.getElementById("nest-img");
     if (im) {
-      im.src = "";
+      im.removeAttribute("src");
       im.classList.add("hidden");
     }
     if (devId && sessId) {
@@ -1088,7 +1088,11 @@
       e.img.src = snapUrl;
 
       if (alert.live_stream && isKioskLocal) {
-        if (e.hint) e.hint.textContent = "Doorbell ring — live video auto-closes to save battery";
+        if (e.hint) {
+          e.hint.textContent = alert.kind === "ding"
+            ? "Doorbell ring — live video auto-closes to save battery"
+            : "Motion alert — live video auto-closes to save battery";
+        }
         // Give instant snapshot ~0.6s head start, then upgrade straight to live MJPEG stream.
         const activeId = alert.id;
         setTimeout(() => {
