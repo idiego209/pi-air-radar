@@ -1,0 +1,457 @@
+"""ATC audio relay, live caption buffer, and ADS-B callsign matcher.
+
+Zero external dependencies (Python 3 stdlib only).
+"""
+
+from __future__ import annotations
+
+import collections
+import ipaddress
+import re
+import threading
+import time
+import urllib.parse
+from typing import Any
+
+# Common KSFO & PHNL ICAO prefix -> spoken ATC telephony word(s).
+AIRLINE_TELEPHONY: dict[str, tuple[str, ...]] = {
+    "UAL": ("united",),
+    "SKW": ("skywest", "sky west"),
+    "SWA": ("southwest", "south west"),
+    "ASA": ("alaska",),
+    "AAL": ("american",),
+    "DAL": ("delta",),
+    "JBU": ("jetblue", "jet blue"),
+    "FFT": ("frontier",),
+    "HAL": ("hawaiian",),
+    "AAH": ("aloha", "cargo"),
+    "FDY": ("southern", "sun air"),
+    "STT": ("trans", "mokulele"),
+    "MOK": ("mokulele",),
+    "QXE": ("horizon",),
+    "NKS": ("spirit", "spirit wings"),
+    "SCX": ("sun country",),
+    "FDX": ("fedex", "fed ex"),
+    "UPS": ("ups", "united parcel"),
+    "GTI": ("atlas", "giant"),
+    "ABX": ("abx", "airborne"),
+    "JAL": ("japan air", "japan"),
+    "ANA": ("all nippon", "nippon"),
+    "CPA": ("cathay",),
+    "SIA": ("singapore",),
+    "EVA": ("eva",),
+    "CAL": ("dynasty", "china airlines"),
+    "KAL": ("korean air", "korean"),
+    "AAR": ("asiana",),
+    "UAE": ("emirates",),
+    "QFA": ("qantas",),
+    "ANZ": ("new zealand",),
+    "BAW": ("speedbird", "british"),
+    "DLH": ("lufthansa",),
+    "AFR": ("air france",),
+    "KLM": ("klm",),
+    "ACA": ("air canada",),
+    "WJA": ("westjet", "west jet"),
+    "AMX": ("aeromexico", "aero mexico"),
+    "VOI": ("volaris",),
+    "VXP": ("avelo",),
+    "MXY": ("moxy", "breeze"),
+    "ENY": ("envoy",),
+    "RPA": ("brickyard", "republic"),
+    "EJA": ("execjet", "netjets"),
+    "N": ("november",),
+    "OPS": ("ops", "operations"),
+}
+
+NATO_WORDS: dict[str, str] = {
+    "alpha": "A", "alfa": "A", "bravo": "B", "charlie": "C", "delta": "D",
+    "echo": "E", "foxtrot": "F", "golf": "G", "hotel": "H", "india": "I",
+    "juliet": "J", "juliett": "J", "kilo": "K", "lima": "L", "mike": "M",
+    "november": "N", "oscar": "O", "papa": "P", "quebec": "Q", "romeo": "R",
+    "sierra": "S", "tango": "T", "uniform": "U", "victor": "V", "whiskey": "W",
+    "xray": "X", "x-ray": "X", "yankee": "Y", "zulu": "Z",
+}
+
+DIGIT_WORDS: dict[str, str] = {
+    "zero": "0", "oh": "0", "o": "0",
+    "one": "1", "wun": "1",
+    "two": "2", "too": "2", "to": "2",
+    "three": "3", "tree": "3",
+    "four": "4", "fower": "4", "for": "4",
+    "five": "5", "fife": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8", "ait": "8",
+    "nine": "9", "niner": "9",
+}
+
+TEENS: dict[str, int] = {
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+}
+
+TENS: dict[str, int] = {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+
+WORD_SPLIT_RE = re.compile(r"[a-z0-9-]+")
+RAW_CALLSIGN_RE = re.compile(r"\b([A-Z]{2,3})\s?(\d{1,4}[A-Z]?)\b")
+RAW_TAIL_RE = re.compile(r"\b(N\d{1,5}[A-Z]{0,2})\b")
+
+# Heavy/super suffixes pilots/ATC append after callsigns.
+IGNORED_SUFFIX_WORDS = {"heavy", "super", "tango", "approach", "tower", "ground", "departure", "center"}
+
+
+def is_safe_stream_url(url: str) -> bool:
+    """Allow HTTP(S) stream URLs except loopback/link-local metadata targets."""
+    u = str(url or "").strip()
+    if not u:
+        return True
+    try:
+        parsed = urllib.parse.urlsplit(u)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host in {"localhost", "localhost.localdomain"}:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+            return False
+    except ValueError:
+        pass
+    return True
+
+
+def _parse_spoken_digits(tokens: list[str]) -> tuple[str, int]:
+    """Convert consecutive ATC spoken number words starting at tokens[0] into digits.
+
+    Returns (digit_string, tokens_consumed).
+    Handles both digit-by-digit ("five four three three" -> "5433") and grouped
+    ("eleven eighty nine" -> "1189", "ten twenty five" -> "1025").
+    """
+    digits: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.isdigit():
+            digits.append(tok)
+            i += 1
+            continue
+        if tok in DIGIT_WORDS:
+            # Skip ambiguous filler words like "to"/"for" unless already inside a number run
+            if tok in {"to", "for", "o"} and not digits:
+                break
+            if tok in {"to", "for"} and i + 1 < len(tokens):
+                nxt = tokens[i + 1]
+                if nxt not in DIGIT_WORDS and not nxt.isdigit() and nxt not in TENS and nxt not in TEENS:
+                    break
+            digits.append(DIGIT_WORDS[tok])
+            i += 1
+            continue
+        if tok in TEENS:
+            digits.append(str(TEENS[tok]))
+            i += 1
+            continue
+        if tok in TENS:
+            val = TENS[tok]
+            if i + 1 < len(tokens) and tokens[i + 1] in DIGIT_WORDS and tokens[i + 1] not in {"zero", "oh", "o", "to", "for"}:
+                val += int(DIGIT_WORDS[tokens[i + 1]])
+                i += 2
+            else:
+                i += 1
+            digits.append(str(val))
+            continue
+        if tok == "hundred" and digits:
+            digits.append("00")
+            i += 1
+            continue
+        break
+    return ("".join(digits), i)
+
+
+def _extract_candidates(text: str) -> list[tuple[str, str]]:
+    """Return candidate (callsign_hint, matched_phrase) pairs from transcript text."""
+    out: list[tuple[str, str]] = []
+    upper = text.upper()
+    for m in RAW_CALLSIGN_RE.finditer(upper):
+        prefix, num = m.group(1), m.group(2)
+        if prefix in AIRLINE_TELEPHONY or len(prefix) == 3:
+            out.append((f"{prefix}{num}", m.group(0)))
+    for m in RAW_TAIL_RE.finditer(upper):
+        out.append((m.group(1), m.group(0)))
+
+    tokens = WORD_SPLIT_RE.findall(text.lower())
+    n = len(tokens)
+
+    # Airline telephony phrase + spoken digits (e.g. "united eleven eighty nine").
+    for icao, phrases in AIRLINE_TELEPHONY.items():
+        if icao == "N":
+            continue
+        for phrase in phrases:
+            p_toks = phrase.split()
+            plen = len(p_toks)
+            for i in range(n - plen):
+                if tokens[i : i + plen] == p_toks:
+                    # Allow up to 1 filler word ("flight") before number.
+                    j = i + plen
+                    if j < n and tokens[j] == "flight":
+                        j += 1
+                    num_str, used = _parse_spoken_digits(tokens[j : j + 7])
+                    if num_str and len(num_str) <= 4:
+                        raw_phrase = " ".join(tokens[i : j + used])
+                        out.append((f"{icao}{num_str}", raw_phrase))
+                    elif j < n and re.fullmatch(r"\d{1,4}[a-z]?", tokens[j]):
+                        raw_phrase = " ".join(tokens[i : j + 1])
+                        out.append((f"{icao}{tokens[j].upper()}", raw_phrase))
+
+    # Tail number starting with "november ...".
+    for i in range(n):
+        if tokens[i] == "november":
+            chars = ["N"]
+            j = i + 1
+            while j < n and len(chars) < 6:
+                tok = tokens[j]
+                if tok in DIGIT_WORDS and tok not in {"to", "for", "o"}:
+                    chars.append(DIGIT_WORDS[tok])
+                    j += 1
+                elif tok.isdigit() and len(tok) <= 4:
+                    chars.append(tok)
+                    j += 1
+                elif tok in NATO_WORDS and len(chars) >= 2:
+                    chars.append(NATO_WORDS[tok])
+                    j += 1
+                elif len(tok) == 1 and tok.isalpha() and len(chars) >= 2:
+                    chars.append(tok.upper())
+                    j += 1
+                else:
+                    break
+            if len(chars) >= 4:
+                out.append(("".join(chars), " ".join(tokens[i:j])))
+
+    # Standalone 3-4 digit spoken flight numbers (for garbled airline names),
+    # skipping numbers preceded by heading/runway/altitude/wind/squawk keywords.
+    skip_prev = {"heading", "runway", "maintain", "climb", "descend", "cross", "speed", "knots", "squawk", "wind", "altimeter", "fl", "level", "at", "above", "below", "to", "for", "contact", "frequency", "point"}
+    i = 0
+    while i < n:
+        prev = tokens[i - 1] if i > 0 else ""
+        if prev not in skip_prev and (tokens[i] in DIGIT_WORDS or tokens[i] in TEENS or tokens[i] in TENS or tokens[i].isdigit()):
+            num_str, used = _parse_spoken_digits(tokens[i : i + 6])
+            if used > 0 and len(num_str) in {3, 4}:
+                out.append((f"UNK{num_str}", " ".join(tokens[i : i + used])))
+                i += used
+                continue
+        i += 1
+
+    return out
+
+
+def match_callsign(text: str, aircraft_list: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Match an ATC transcript against currently tracked aircraft.
+
+    Returns dict with hex, callsign, phrase, confidence or None.
+    """
+    if not text or not aircraft_list:
+        return None
+    by_cs: dict[str, dict[str, Any]] = {}
+    by_reg: dict[str, dict[str, Any]] = {}
+    by_num: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+    for ac in aircraft_list:
+        cs = str(ac.get("callsign") or "").strip().upper()
+        reg = str(ac.get("reg") or "").strip().upper()
+        if cs:
+            by_cs[cs] = ac
+            m = re.match(r"^[A-Z]{2,3}(\d{1,4}[A-Z]?)$", cs)
+            if m:
+                by_num[m.group(1)].append(ac)
+        if reg:
+            by_reg[reg] = ac
+
+    candidates = _extract_candidates(text)
+    # 1. Exact ICAO callsign or tail number match (highest confidence).
+    for hint, phrase in candidates:
+        up = hint.upper()
+        if up in by_cs:
+            ac = by_cs[up]
+            return {"hex": ac["hex"], "callsign": ac["callsign"], "phrase": phrase, "confidence": 1.0}
+        if up in by_reg:
+            ac = by_reg[up]
+            return {"hex": ac["hex"], "callsign": ac["callsign"] or ac["reg"], "phrase": phrase, "confidence": 0.95}
+
+    # 2. Unique numeric flight-number match (e.g. garbled airline, clear "5433").
+    for hint, phrase in candidates:
+        m = re.match(r"^[A-Z]{2,3}(\d{2,4}[A-Z]?)$", hint.upper())
+        if m:
+            matches = by_num.get(m.group(1)) or []
+            if len(matches) == 1:
+                ac = matches[0]
+                return {"hex": ac["hex"], "callsign": ac["callsign"], "phrase": phrase, "confidence": 0.78}
+
+    # 3. Direct substring fallback for exact raw callsigns in text (length >= 4).
+    compact = re.sub(r"[^A-Z0-9]", "", text.upper())
+    for cs, ac in by_cs.items():
+        if len(cs) >= 4 and cs in compact:
+            return {"hex": ac["hex"], "callsign": cs, "phrase": cs, "confidence": 0.85}
+
+    return None
+
+
+def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]]) -> str:
+    """Build a short Whisper initial_prompt primed with local runways and active callsigns."""
+    if station_id == "hnl":
+        head = "Honolulu Tower, Honolulu Approach, Departure, PHNL, runway 8L, 8R, 26L, 26R, 4L, 4R, 22L, 22R, Reef Runway. "
+    else:
+        head = "San Francisco Tower, NorCal Approach, Ground, KSFO, runway 28L, 28R, 10L, 10R, 1L, 1R, 19L, 19R, FAITH, CEPIN, DUMBA, BERKS. "
+    seen_airlines: list[str] = []
+    cs_examples: list[str] = []
+    for ac in aircraft_list[:30]:
+        cs = str(ac.get("callsign") or "").strip().upper()
+        if not cs:
+            continue
+        m = re.match(r"^([A-Z]{3})(\d{1,4}[A-Z]?)$", cs)
+        if m:
+            prefix, num = m.group(1), m.group(2)
+            tele = AIRLINE_TELEPHONY.get(prefix)
+            if tele:
+                name = tele[0].title()
+                if name not in seen_airlines:
+                    seen_airlines.append(name)
+                cs_examples.append(f"{name} {num}")
+            else:
+                cs_examples.append(cs)
+        elif cs.startswith("N") and len(cs) >= 4:
+            cs_examples.append(cs)
+        if len(cs_examples) >= 18:
+            break
+    body = ", ".join(cs_examples)
+    return (head + ("Active: " + body + "." if body else "")).strip()[:600]
+
+
+class AtcManager:
+    """Thread-safe store for ATC captions and active aircraft radio highlights."""
+
+    MAX_CAPTIONS_PER_VIEW = 12
+    DEFAULT_HIGHLIGHT_SEC = 10.0
+
+    def __init__(self, get_config) -> None:
+        self._get_config = get_config
+        self._lock = threading.Lock()
+        self._next_id = 1
+        self._captions: dict[str, collections.deque[dict[str, Any]]] = collections.defaultdict(
+            lambda: collections.deque(maxlen=self.MAX_CAPTIONS_PER_VIEW)
+        )
+        self._active_highlight: dict[str, dict[str, Any]] = {}
+
+    def ingest_caption(
+        self,
+        view_id: str,
+        text: str,
+        aircraft_list: list[dict[str, Any]],
+        label: str = "",
+        simulated: bool = False,
+        ts: float | None = None,
+    ) -> dict[str, Any]:
+        clean = str(text or "").strip()[:320]
+        if not clean:
+            raise ValueError("Empty caption text.")
+        now = time.time()
+        event_ts = float(ts) if ts else now
+        match = match_callsign(clean, aircraft_list)
+        cfg = self._get_config()
+        atc_cfg = cfg.get("atc") or {}
+        streams = atc_cfg.get("streams") or {}
+        lbl = label or ((streams.get(view_id) or {}).get("label")) or view_id.upper()
+        ttl = float(atc_cfg.get("highlight_sec") or self.DEFAULT_HIGHLIGHT_SEC)
+
+        with self._lock:
+            entry = {
+                "id": self._next_id,
+                "view": view_id,
+                "label": lbl,
+                "text": clean,
+                "ts": event_ts,
+                "matched_hex": match["hex"] if match else None,
+                "matched_callsign": match["callsign"] if match else None,
+                "matched_phrase": match["phrase"] if match else None,
+                "confidence": match["confidence"] if match else 0.0,
+                "simulated": bool(simulated),
+            }
+            self._next_id += 1
+            self._captions[view_id].append(entry)
+            if match:
+                self._active_highlight[view_id] = {
+                    "hex": match["hex"],
+                    "callsign": match["callsign"],
+                    "phrase": match["phrase"],
+                    "caption_id": entry["id"],
+                    "expires_at": now + ttl,
+                }
+        return entry
+
+    def trigger_test_caption(self, view_id: str, station_id: str, aircraft_list: list[dict[str, Any]]) -> dict[str, Any]:
+        """Generate a realistic simulated ATC call targeting a real live aircraft if available."""
+        target = None
+        for ac in aircraft_list:
+            cs = str(ac.get("callsign") or "").strip().upper()
+            if re.match(r"^[A-Z]{3}\d{1,4}$", cs):
+                if view_id in {"sfo_dep", "hnl_dep"} and ac.get("flight_role") in {"departure", "surface"}:
+                    target = ac
+                    break
+                if view_id in {"radar", "hnl"} and ac.get("flight_role") == "arrival":
+                    target = ac
+                    break
+        if target is None:
+            target = next((a for a in aircraft_list if re.match(r"^[A-Z]{3}\d{1,4}$", str(a.get("callsign") or "").upper())), None)
+        if target is None and aircraft_list:
+            target = aircraft_list[0]
+
+        if target:
+            cs = str(target.get("callsign") or "").upper()
+            m = re.match(r"^([A-Z]{3})(\d{1,4})$", cs)
+            if m and m.group(1) in AIRLINE_TELEPHONY:
+                spoken = f"{AIRLINE_TELEPHONY[m.group(1)][0].title()} {m.group(2)}"
+            else:
+                spoken = cs or str(target.get("reg") or "N12345")
+        else:
+            spoken = "United 1234" if station_id == "sfo" else "Hawaiian 2"
+
+        if view_id == "sfo_dep":
+            text = f"{spoken}, San Francisco Tower, wind two eight zero at one two, runway two eight right, cleared for takeoff."
+        elif view_id == "hnl_dep":
+            text = f"{spoken}, Honolulu Tower, runway eight right, cleared for takeoff, fly heading zero eight zero."
+        elif view_id == "hnl":
+            text = f"{spoken}, Honolulu Approach, descend and maintain four thousand, expect ILS runway eight left."
+        else:
+            text = f"{spoken}, NorCal Approach, cross CEPIN at or above four thousand, cleared ILS runway two eight right."
+
+        return self.ingest_caption(view_id, text, aircraft_list, label=f"{view_id.upper()} TEST", simulated=True)
+
+    def get_status(self, view_id: str) -> dict[str, Any]:
+        now = time.time()
+        cfg = self._get_config()
+        atc_cfg = cfg.get("atc") or {}
+        streams = atc_cfg.get("streams") or {}
+        st_info = streams.get(view_id) or {}
+        stream_url = str(st_info.get("url") or "").strip()
+        with self._lock:
+            caps = list(self._captions.get(view_id) or [])
+            hl = self._active_highlight.get(view_id)
+            if hl and hl["expires_at"] <= now:
+                self._active_highlight.pop(view_id, None)
+                hl = None
+            elif hl:
+                hl = {**hl, "remaining_sec": round(max(0.0, hl["expires_at"] - now), 1)}
+        # Return only recent captions within 120s (max 4).
+        recent = [c for c in caps if now - c["ts"] <= 120][-4:]
+        return {
+            "enabled": bool(atc_cfg.get("enabled", True)),
+            "view": view_id,
+            "label": str(st_info.get("label") or "").strip() or view_id.upper(),
+            "has_stream": bool(stream_url),
+            "stt_url": str(atc_cfg.get("stt_url") or ""),
+            "captions": recent,
+            "highlight": hl,
+        }

@@ -89,6 +89,12 @@
     radarRafActive: false,
     radarFrameTimer: null,
     bgGrad: null,
+    atcMuted: true,
+    atcVolume: 0.65,
+    atcActiveView: null,
+    atcStatus: null,
+    atcHighlight: null,
+    atcPulsePhase: 0,
   };
   const RADAR_TARGET_FPS = 24;
   const RADAR_FRAME_MS = 1000 / RADAR_TARGET_FPS;
@@ -144,7 +150,21 @@
     btnWaypoints: document.getElementById("btn-waypoints"),
     btnLabels: document.getElementById("btn-labels"),
     btnFilter: document.getElementById("btn-filter"),
+    btnAtc: document.getElementById("btn-atc"),
     btnPanel: document.getElementById("btn-panel"),
+    atcBar: document.getElementById("atc-caption-bar"),
+    atcRxDot: document.getElementById("atc-rx-dot"),
+    atcFreqLabel: document.getElementById("atc-freq-label"),
+    atcMatchPill: document.getElementById("atc-match-pill"),
+    atcText: document.getElementById("atc-text"),
+    btnAtcMute: document.getElementById("btn-atc-mute"),
+    atcVolSlider: document.getElementById("atc-vol-slider"),
+    atcAudio: document.getElementById("atc-audio"),
+    chkAtcEnabled: document.getElementById("chk-atc-enabled"),
+    inputAtcStt: document.getElementById("input-atc-stt"),
+    inputAtcHl: document.getElementById("input-atc-hl"),
+    atcSttStatus: document.getElementById("atc-stt-status"),
+    btnAtcTest: document.getElementById("btn-atc-test"),
     btnSettings: document.getElementById("btn-settings"),
     settingsBackdrop: document.getElementById("settings-backdrop"),
     settingsForm: document.getElementById("settings-form"),
@@ -509,11 +529,16 @@
     if (isRadarSlide(targetId)) {
       state.selectedHex = null;
       state.data = state.viewData[targetId] || null;
+      state.atcHighlight = null;
       resizeCanvas();
       updateProjectionScale();
       renderUI();
       fetchState(targetId);
+      pollAtcStatus();
+      syncAtcAudio();
       startRadarLoop();
+    } else {
+      syncAtcAudio();
     }
     for (const cb of hub.onSlideChangeCallbacks) {
       try { cb(targetId, prevId); } catch (_e) { /* keep carousel resilient */ }
@@ -630,9 +655,31 @@
   }
 
   /* ---------- Aircraft Vector Silhouettes ---------- */
-  function drawAircraftIcon(ac, x, y, color, isSelected, isClosest) {
+  function drawRadioHighlight(x, y) {
+    const t = state.atcPulsePhase;
+    ctx.save();
+    for (let k = 0; k < 2; k++) {
+      const p = (t + k * 0.5) % 1;
+      const rad = 14 + p * 34;
+      const alpha = (1 - p) * 0.78;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(52, 211, 153, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 2.2 - p * 0.9;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, 16, 0, Math.PI * 2);
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawAircraftIcon(ac, x, y, color, isSelected, isClosest, isTalking) {
+    if (isTalking) drawRadioHighlight(x, y);
     const surface = isSurfaceView();
-    const isParked = surface && ac.flight_phase === "GATE" && !isSelected && !isClosest;
+    const isParked = surface && ac.flight_phase === "GATE" && !isSelected && !isClosest && !isTalking;
     if (isParked) {
       ctx.save();
       ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
@@ -912,6 +959,7 @@
     const dt = Math.min(0.25, Math.max(0, (ts - state.lastFrameTs) / 1000));
     state.lastFrameTs = ts;
     state.sweepAngle = (state.sweepAngle + dt * 0.62) % (Math.PI * 2);
+    state.atcPulsePhase = (state.atcPulsePhase + dt * 0.9) % 1;
 
     ctx.clearRect(0, 0, state.width, state.height);
 
@@ -1043,19 +1091,21 @@
     const labelCandidates = [];
     const closestHex = focus && !focus.pinned ? focus.ac.hex : null;
     const selectedHex = focus && focus.pinned ? focus.ac.hex : null;
+    const talkingHex = state.atcHighlight ? state.atcHighlight.hex : null;
 
     for (const ac of state.filteredAircraft) {
       const pos = deadReckon(ac, nowSec);
       const p = projectToCanvas(pos.lat, pos.lon, cfg);
       if (p.x < -40 || p.x > state.width + 40 || p.y < -40 || p.y > state.height + 40) continue;
-      const color = altitudeColor(ac);
-      drawAircraftIcon(ac, p.x, p.y, color, ac.hex === selectedHex, ac.hex === closestHex);
+      const isTalking = ac.hex === talkingHex;
+      const color = isTalking ? "#34d399" : altitudeColor(ac);
+      drawAircraftIcon(ac, p.x, p.y, color, ac.hex === selectedHex, ac.hex === closestHex, isTalking);
       hitList.push({ hex: ac.hex, x: p.x, y: p.y });
-      const skipGateLabel = cfg.view === "dep" && ac.flight_phase === "GATE" && cfg.labels_mode === "auto" && ac.hex !== selectedHex && ac.hex !== closestHex;
+      const skipGateLabel = cfg.view === "dep" && ac.flight_phase === "GATE" && cfg.labels_mode === "auto" && ac.hex !== selectedHex && ac.hex !== closestHex && !isTalking;
       if (cfg.labels_mode !== "off" && !skipGateLabel) {
         labelCandidates.push({
           ac, x: p.x, y: p.y, color,
-          priority: ac.hex === selectedHex ? 1000 : ac.hex === closestHex ? 500 : ac.is_emergency ? 900 : (cfg.view === "dep" && ac.flight_phase === "T/O" ? 300 : -ac.dist_nm),
+          priority: isTalking ? 1200 : ac.hex === selectedHex ? 1000 : ac.hex === closestHex ? 500 : ac.is_emergency ? 900 : (cfg.view === "dep" && ac.flight_phase === "T/O" ? 300 : -ac.dist_nm),
         });
       }
     }
@@ -1396,11 +1446,13 @@
     const rows = state.filteredAircraft.slice(0, 30);
     els.listCount.textContent = String(state.filteredAircraft.length);
     const activeHex = focus ? focus.ac.hex : null;
+    const talkingRowHex = state.atcHighlight ? state.atcHighlight.hex : null;
 
     els.flightList.innerHTML = "";
     for (const ac of rows) {
       const btn = document.createElement("div");
-      btn.className = "flight-row" + (ac.hex === activeHex ? " selected" : "") + (ac.is_emergency ? " emergency" : "");
+      const isTalkRow = ac.hex === talkingRowHex;
+      btn.className = "flight-row" + (ac.hex === activeHex ? " selected" : "") + (ac.is_emergency ? " emergency" : "") + (isTalkRow ? " talking" : "");
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", ac.hex === activeHex ? "true" : "false");
 
@@ -1416,6 +1468,12 @@
       cs.className = "row-cs";
       cs.textContent = displayLabel(ac);
       top.appendChild(cs);
+      if (isTalkRow) {
+        const rx = document.createElement("span");
+        rx.className = "phase-badge phase-rx";
+        rx.textContent = "RX";
+        top.appendChild(rx);
+      }
       if (ac.flight_phase && (isSurfaceView() || ac.flight_phase === "APP")) {
         const ph = document.createElement("span");
         const phKey = ac.flight_phase.toLowerCase().replace("/", "");
@@ -1602,6 +1660,20 @@
     els.unifiKeyHint.textContent = uni.has_api_key ? "(key saved)" : "";
     els.chkUnifiSsl.checked = !!uni.verify_ssl;
 
+    const atc = cfg.atc || {};
+    els.chkAtcEnabled.checked = atc.enabled !== false;
+    els.inputAtcStt.value = atc.stt_url || "http://192.168.1.111:8090";
+    els.inputAtcHl.value = atc.highlight_sec != null ? atc.highlight_sec : 10;
+    const streams = atc.streams || {};
+    for (const vid of ["radar", "sfo_dep", "hnl", "hnl_dep"]) {
+      const lblEl = document.getElementById(`input-atc-lbl-${vid}`);
+      const urlEl = document.getElementById(`input-atc-url-${vid}`);
+      const info = streams[vid] || {};
+      if (lblEl) lblEl.value = info.label || "";
+      if (urlEl) urlEl.value = info.url || "";
+    }
+    pollAtcSttHealth();
+
     setActiveSettingsTab("radar");
     els.settingsBackdrop.classList.remove("hidden");
   }
@@ -1638,6 +1710,142 @@
     els.sideRail.classList.toggle("collapsed");
     setTimeout(resizeCanvas, 20);
   });
+  function setAtcMuted(muted) {
+    state.atcMuted = !!muted;
+    if (els.btnAtc) {
+      els.btnAtc.textContent = state.atcMuted ? "ATC: MUTE" : "ATC: LIVE";
+      els.btnAtc.classList.toggle("active", !state.atcMuted);
+    }
+    if (els.btnAtcMute) {
+      els.btnAtcMute.textContent = state.atcMuted ? "MUTED" : "LIVE";
+      els.btnAtcMute.classList.toggle("live", !state.atcMuted);
+    }
+    syncAtcAudio();
+  }
+  function syncAtcAudio() {
+    const audio = els.atcAudio;
+    if (!audio) return;
+    const onRadar = isRadarSlide(state.activeSlide);
+    const hasStream = !!(state.atcStatus && state.atcStatus.has_stream);
+    const atcEnabled = !(state.config && state.config.atc && state.config.atc.enabled === false);
+    if (!onRadar || !hasStream || !atcEnabled || state.atcMuted) {
+      if (!audio.paused) audio.pause();
+      if (state.atcActiveView) {
+        audio.removeAttribute("src");
+        audio.load();
+        state.atcActiveView = null;
+      }
+      return;
+    }
+    audio.volume = Math.max(0, Math.min(1, state.atcVolume));
+    audio.muted = false;
+    if (state.atcActiveView !== state.activeSlide) {
+      state.atcActiveView = state.activeSlide;
+      audio.src = `/api/atc/stream/${encodeURIComponent(state.activeSlide)}?t=${Date.now()}`;
+      audio.play().catch(() => { /* autoplay blocked until gesture */ });
+    } else if (audio.paused) {
+      audio.play().catch(() => {});
+    }
+  }
+  function renderAtcBar() {
+    const bar = els.atcBar;
+    if (!bar) return;
+    const st = state.atcStatus;
+    const onRadar = isRadarSlide(state.activeSlide);
+    const enabled = !(state.config && state.config.atc && state.config.atc.enabled === false);
+    const caps = (st && st.captions) || [];
+    const latest = caps.length ? caps[caps.length - 1] : null;
+    if (!onRadar || !enabled || (!latest && !(st && st.has_stream))) {
+      bar.classList.add("hidden");
+      return;
+    }
+    bar.classList.remove("hidden");
+    els.atcFreqLabel.textContent = (latest && latest.label) || (st && st.label) || state.activeSlide.toUpperCase();
+    const isTalking = !!state.atcHighlight;
+    els.atcRxDot.className = "atc-rx-dot" + (isTalking ? " rx" : (st && st.has_stream ? " live" : ""));
+    if (isTalking && state.atcHighlight.callsign) {
+      els.atcMatchPill.classList.remove("hidden");
+      els.atcMatchPill.textContent = state.atcHighlight.callsign;
+    } else {
+      els.atcMatchPill.classList.add("hidden");
+    }
+    if (latest) {
+      els.atcText.textContent = "";
+      const txt = latest.text;
+      const phrase = latest.matched_phrase;
+      if (phrase) {
+        const idx = txt.toLowerCase().indexOf(phrase.toLowerCase());
+        if (idx >= 0) {
+          els.atcText.appendChild(document.createTextNode(txt.slice(0, idx)));
+          const mark = document.createElement("mark");
+          mark.className = "atc-hit";
+          mark.textContent = txt.slice(idx, idx + phrase.length);
+          els.atcText.appendChild(mark);
+          els.atcText.appendChild(document.createTextNode(txt.slice(idx + phrase.length)));
+        } else {
+          els.atcText.textContent = txt;
+        }
+      } else {
+        els.atcText.textContent = txt;
+      }
+    } else {
+      els.atcText.textContent = st && st.has_stream ? "Listening for radio transmissions…" : "";
+    }
+  }
+  async function pollAtcStatus() {
+    if (!isRadarSlide(state.activeSlide)) return;
+    try {
+      const resp = await fetch(`/api/atc/status?view=${encodeURIComponent(state.activeSlide)}`, { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const prevHl = state.atcHighlight ? state.atcHighlight.hex : null;
+      state.atcStatus = data;
+      state.atcHighlight = data.highlight || null;
+      const nextHl = state.atcHighlight ? state.atcHighlight.hex : null;
+      renderAtcBar();
+      syncAtcAudio();
+      if (prevHl !== nextHl) renderUI();
+    } catch (_e) { /* ignore transient error */ }
+  }
+  async function pollAtcSttHealth() {
+    if (!els.atcSttStatus) return;
+    try {
+      const resp = await fetch("/api/atc/stt-health", { cache: "no-store" });
+      if (!resp.ok) return;
+      const h = await resp.json();
+      if (!h.configured) {
+        els.atcSttStatus.textContent = "(not set)";
+        els.atcSttStatus.style.color = "#7ea0b4";
+      } else if (h.ok) {
+        els.atcSttStatus.textContent = `(Whisper ${h.model || "ready"})`;
+        els.atcSttStatus.style.color = "#34d399";
+      } else {
+        els.atcSttStatus.textContent = "(offline)";
+        els.atcSttStatus.style.color = "#facc15";
+      }
+    } catch (_e) { /* ignore */ }
+  }
+  if (els.btnAtc) els.btnAtc.addEventListener("click", () => setAtcMuted(!state.atcMuted));
+  if (els.btnAtcMute) els.btnAtcMute.addEventListener("click", () => setAtcMuted(!state.atcMuted));
+  if (els.atcVolSlider) {
+    els.atcVolSlider.addEventListener("input", () => {
+      state.atcVolume = Number(els.atcVolSlider.value) / 100;
+      if (els.atcAudio) els.atcAudio.volume = state.atcVolume;
+    });
+  }
+  if (els.btnAtcTest) {
+    els.btnAtcTest.addEventListener("click", async () => {
+      const targetView = isRadarSlide(state.activeSlide) ? state.activeSlide : "radar";
+      try {
+        await fetch("/api/atc/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ view: targetView }),
+        });
+        await pollAtcStatus();
+      } catch (_e) { /* ignore */ }
+    });
+  }
   els.btnUnpin.addEventListener("click", () => { state.selectedHex = null; renderUI(); });
 
   // Carousel dock controls
@@ -1731,6 +1939,17 @@
         api_key: els.inputUnifiKey.value.trim(),
         verify_ssl: els.chkUnifiSsl.checked,
       },
+      atc: {
+        enabled: els.chkAtcEnabled.checked,
+        stt_url: els.inputAtcStt.value.trim(),
+        highlight_sec: Number(els.inputAtcHl.value || 10),
+        streams: {
+          radar: { label: (document.getElementById("input-atc-lbl-radar")?.value || "").trim(), url: (document.getElementById("input-atc-url-radar")?.value || "").trim() },
+          sfo_dep: { label: (document.getElementById("input-atc-lbl-sfo_dep")?.value || "").trim(), url: (document.getElementById("input-atc-url-sfo_dep")?.value || "").trim() },
+          hnl: { label: (document.getElementById("input-atc-lbl-hnl")?.value || "").trim(), url: (document.getElementById("input-atc-url-hnl")?.value || "").trim() },
+          hnl_dep: { label: (document.getElementById("input-atc-lbl-hnl_dep")?.value || "").trim(), url: (document.getElementById("input-atc-url-hnl_dep")?.value || "").trim() },
+        },
+      },
     };
     const errMsg = await patchConfig(patch);
     if (errMsg) {
@@ -1798,7 +2017,9 @@
   updateClock();
   setInterval(updateClock, 1000);
   fetchState();
+  pollAtcStatus();
   state.pollTimer = setInterval(() => fetchState(), 3000);
+  setInterval(() => pollAtcStatus(), 2000);
   setInterval(() => {
     if (isRadarSlide(state.activeSlide) && state.rainFrames.length > 1) {
       state.rainFrameIdx = (state.rainFrameIdx + 1) % state.rainFrames.length;

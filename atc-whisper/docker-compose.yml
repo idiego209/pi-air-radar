@@ -1,0 +1,14 @@
+services:
+  atc-whisper:
+    build: .
+    container_name: atc-whisper
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      - WHISPER_MODEL=base.en
+      - WHISPER_THREADS=4
+      - RADAR_URL=http://192.168.1.79:8080
+      - VAD_RMS_THRESHOLD=0.018
+    volumes:
+      - ./hf-cache:/root/.cache/huggingface

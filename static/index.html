@@ -67,6 +67,20 @@
               <span class="legend-item"><i style="background:#60a5fa"></i>30k+</span>
             </div>
 
+            <div id="atc-caption-bar" class="atc-caption-bar hidden" aria-live="polite">
+              <div class="atc-bar-head">
+                <span class="atc-rx-dot" id="atc-rx-dot"></span>
+                <span class="atc-freq-label" id="atc-freq-label">SFO APP</span>
+                <span class="atc-match-pill hidden" id="atc-match-pill"></span>
+                <div class="atc-audio-ctrls">
+                  <button type="button" class="atc-mini-btn" id="btn-atc-mute" title="Mute / Unmute ATC audio">MUTED</button>
+                  <input type="range" class="atc-vol-slider" id="atc-vol-slider" min="0" max="100" step="5" value="65" aria-label="ATC audio volume">
+                </div>
+              </div>
+              <div class="atc-text" id="atc-text"></div>
+              <audio id="atc-audio" preload="none"></audio>
+            </div>
+
             <div class="controls-bar">
               <div class="btn-group" aria-label="Radar range">
                 <button type="button" class="ctrl-btn" data-range="15">15</button>
@@ -84,6 +98,7 @@
               </div>
               <div class="btn-group" aria-label="Actions">
                 <button type="button" class="ctrl-btn" id="btn-filter" title="Filter aircraft">SFO ONLY</button>
+                <button type="button" class="ctrl-btn toggle-btn" id="btn-atc" title="Toggle ATC audio mute">ATC: MUTE</button>
                 <button type="button" class="ctrl-btn" id="btn-panel" title="Toggle sidebar">LIST</button>
               </div>
             </div>
@@ -542,6 +557,7 @@
         <div class="settings-tabs" role="tablist">
           <button type="button" class="tab-btn active" data-tab="radar" role="tab">Radar</button>
           <button type="button" class="tab-btn" data-tab="carousel" role="tab">Carousel</button>
+          <button type="button" class="tab-btn" data-tab="atc" role="tab">ATC</button>
           <button type="button" class="tab-btn" data-tab="night" role="tab">Night &amp; UniFi</button>
         </div>
 
@@ -646,6 +662,48 @@
               <input type="checkbox" id="chk-emergency">
               <span>Auto-jump to Radar on emergency squawk</span>
             </label>
+          </div>
+
+          <div class="tab-pane" data-pane="atc">
+            <label class="check-row">
+              <input type="checkbox" id="chk-atc-enabled">
+              <span>Enable ATC captions &amp; aircraft highlighting</span>
+            </label>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="input-atc-stt">Whisper STT URL <span class="hint-tag" id="atc-stt-status"></span></label>
+                <input id="input-atc-stt" type="text" placeholder="http://192.168.1.111:8090">
+              </div>
+              <div class="field-group" style="max-width:110px">
+                <label for="input-atc-hl">Highlight (s)</label>
+                <input id="input-atc-hl" type="number" min="4" max="30" step="1">
+              </div>
+            </div>
+            <div class="divider"></div>
+            <div class="field-group">
+              <label>Direct Audio Stream URLs (MP3 / Icecast — optional)</label>
+              <div class="tel-sub atc-note" style="margin-bottom:4px">Paste any direct HTTP/MP3 stream URL you want to listen to &amp; caption (find KSFO/PHNL feeds on <a href="https://www.liveatc.net/" target="_blank" rel="noopener" style="color:#22d3ee">liveatc.net</a>).</div>
+            </div>
+            <div class="field-row">
+              <div class="field-group" style="max-width:115px"><label for="input-atc-lbl-radar">SFO Arr Label</label><input id="input-atc-lbl-radar" type="text" maxlength="24"></div>
+              <div class="field-group"><label for="input-atc-url-radar">SFO Arr Stream URL</label><input id="input-atc-url-radar" type="text" placeholder="https://.../stream.mp3"></div>
+            </div>
+            <div class="field-row">
+              <div class="field-group" style="max-width:115px"><label for="input-atc-lbl-sfo_dep">SFO Dep Label</label><input id="input-atc-lbl-sfo_dep" type="text" maxlength="24"></div>
+              <div class="field-group"><label for="input-atc-url-sfo_dep">SFO Dep Stream URL</label><input id="input-atc-url-sfo_dep" type="text" placeholder="https://.../stream.mp3"></div>
+            </div>
+            <div class="field-row">
+              <div class="field-group" style="max-width:115px"><label for="input-atc-lbl-hnl">HNL Arr Label</label><input id="input-atc-lbl-hnl" type="text" maxlength="24"></div>
+              <div class="field-group"><label for="input-atc-url-hnl">HNL Arr Stream URL</label><input id="input-atc-url-hnl" type="text" placeholder="https://.../stream.mp3"></div>
+            </div>
+            <div class="field-row">
+              <div class="field-group" style="max-width:115px"><label for="input-atc-lbl-hnl_dep">HNL Dep Label</label><input id="input-atc-lbl-hnl_dep" type="text" maxlength="24"></div>
+              <div class="field-group"><label for="input-atc-url-hnl_dep">HNL Dep Stream URL</label><input id="input-atc-url-hnl_dep" type="text" placeholder="https://.../stream.mp3"></div>
+            </div>
+            <div class="field-row" style="margin-top:4px">
+              <button type="button" class="action-btn secondary" id="btn-atc-test">Test ATC Call</button>
+              <span class="tel-sub atc-note" style="align-self:center">Highlights a live aircraft on the active view</span>
+            </div>
           </div>
 
           <div class="tab-pane" data-pane="night">

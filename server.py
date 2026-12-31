@@ -25,6 +25,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from atc import AtcManager, build_whisper_prompt, is_safe_stream_url
 from collectors import NetworkCollector, SpaceCollector, WeatherCollector
 from nest import NestManager
 
@@ -254,6 +255,19 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "popup_duration_sec": 20,
         "suppress_during_sleep": True,
     },
+    "atc": {
+        "enabled": True,
+        "stt_url": "http://192.168.1.111:8090",
+        "highlight_sec": 10,
+        "default_muted": True,
+        "volume": 0.65,
+        "streams": {
+            "radar": {"label": "SFO APP", "url": ""},
+            "sfo_dep": {"label": "SFO TWR/GND", "url": ""},
+            "hnl": {"label": "HNL APP", "url": ""},
+            "hnl_dep": {"label": "HNL TWR/GND", "url": ""},
+        },
+    },
 }
 
 
@@ -314,6 +328,12 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
     src = DEFAULT_CONFIG if base is None else base
     src_car = src.get("carousel") or {}
     merged_durs = dict(DEFAULT_CONFIG["carousel"]["screen_durations"], **(src_car.get("screen_durations") or {}))
+    src_atc = src.get("atc") or {}
+    def_atc_streams = DEFAULT_CONFIG["atc"]["streams"]
+    merged_streams = {
+        k: dict(def_atc_streams[k], **((src_atc.get("streams") or {}).get(k) or {}))
+        for k in def_atc_streams
+    }
     cfg: dict[str, Any] = {
         **src,
         "sfo_dep_radar": dict(DEFAULT_CONFIG["sfo_dep_radar"], **(src.get("sfo_dep_radar") or {})),
@@ -324,6 +344,7 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
         "weather_location": dict(DEFAULT_CONFIG["weather_location"], **(src.get("weather_location") or {})),
         "nest": dict(DEFAULT_CONFIG["nest"], **(src.get("nest") or {})),
         "ring": dict(DEFAULT_CONFIG["ring"], **(src.get("ring") or {})),
+        "atc": {**dict(DEFAULT_CONFIG["atc"], **src_atc), "streams": merged_streams},
     }
     if "station_name" in raw:
         name = str(raw["station_name"]).strip()[:32]
@@ -502,6 +523,40 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
             valid_rev = {"ding", "motion"}
             chosen = list(dict.fromkeys(str(e) for e in r_raw["events"] if str(e) in valid_rev))
             ring["events"] = chosen or ["ding", "motion"]
+
+    if isinstance(raw.get("atc"), dict):
+        a_raw = raw["atc"]
+        atc = cfg["atc"]
+        for key in ("enabled", "default_muted"):
+            if key in a_raw:
+                atc[key] = bool(a_raw[key])
+        if "stt_url" in a_raw:
+            s_url = str(a_raw["stt_url"] or "").strip().rstrip("/")
+            if s_url and not s_url.startswith(("http://", "https://")):
+                raise ValueError("ATC STT URL must start with http:// or https://")
+            atc["stt_url"] = s_url[:160]
+        if "highlight_sec" in a_raw:
+            hs = safe_int(a_raw["highlight_sec"])
+            if hs is None or not (4 <= hs <= 30):
+                raise ValueError("ATC highlight duration must be between 4 and 30 seconds.")
+            atc["highlight_sec"] = hs
+        if "volume" in a_raw:
+            vol = safe_float(a_raw["volume"])
+            if vol is None or not (0.0 <= vol <= 1.0):
+                raise ValueError("ATC volume must be between 0 and 1.")
+            atc["volume"] = round(vol, 2)
+        if isinstance(a_raw.get("streams"), dict):
+            streams = atc["streams"]
+            for vid in ("radar", "sfo_dep", "hnl", "hnl_dep"):
+                if isinstance(a_raw["streams"].get(vid), dict):
+                    sinfo = a_raw["streams"][vid]
+                    if "label" in sinfo:
+                        streams[vid]["label"] = str(sinfo["label"] or "").strip()[:24]
+                    if "url" in sinfo:
+                        u = str(sinfo["url"] or "").strip()[:300]
+                        if u and not is_safe_stream_url(u):
+                            raise ValueError(f"Invalid stream URL for {vid}.")
+                        streams[vid]["url"] = u
     return cfg
 
 
@@ -752,6 +807,7 @@ class RadarEngine:
         self.space = SpaceCollector(self.get_config, self._stop_event)
         self.network = NetworkCollector(self.get_config, self._stop_event)
         self.nest = NestManager(self.data_dir, self.get_config, self._stop_event)
+        self.atc = AtcManager(self.get_config)
 
     @staticmethod
     def _new_station_state() -> dict[str, Any]:
@@ -1279,6 +1335,15 @@ class RadarEngine:
             }
 
 
+def _is_lan_client(ip_str: str) -> bool:
+    import ipaddress
+    try:
+        addr = ipaddress.ip_address(ip_str)
+        return addr.is_loopback or addr.is_private
+    except ValueError:
+        return False
+
+
 def make_handler(engine: RadarEngine):
     static_root = STATIC_DIR.resolve()
 
@@ -1287,7 +1352,7 @@ def make_handler(engine: RadarEngine):
 
         def log_message(self, format: str, *args: Any) -> None:
             # Keep logs concise on Raspberry Pi journald.
-            if args and str(args[0]).startswith(("GET /api/state", "GET /api/tile", "GET /api/rain", "GET /api/health", "GET /api/weather", "GET /api/space", "GET /api/network", "GET /api/nest/status", "GET /api/ring/status")):
+            if args and str(args[0]).startswith(("GET /api/state", "GET /api/tile", "GET /api/rain", "GET /api/health", "GET /api/weather", "GET /api/space", "GET /api/network", "GET /api/nest/status", "GET /api/ring/status", "GET /api/atc/status", "GET /api/atc/prompt")):
                 return
             sys.stderr.write("%s - %s\n" % (self.address_string(), format % args))
 
@@ -1378,6 +1443,71 @@ def make_handler(engine: RadarEngine):
                 return
             if path == "/api/config":
                 self._send_json(200, {"config": public_config(engine.get_config()), "presets": STATION_PRESETS})
+                return
+            if path == "/api/atc/status":
+                qs = urllib.parse.parse_qs(parsed.query)
+                view_id = (qs.get("view") or ["radar"])[0]
+                if view_id not in {"radar", "sfo_dep", "hnl", "hnl_dep"}:
+                    view_id = "radar"
+                self._send_json(200, engine.atc.get_status(view_id))
+                return
+            if path == "/api/atc/config":
+                if not _is_lan_client(self.client_address[0]):
+                    self._send_json(403, {"error": "LAN only"})
+                    return
+                atc_cfg = (engine.get_config().get("atc") or {})
+                self._send_json(200, {"enabled": bool(atc_cfg.get("enabled", True)), "streams": atc_cfg.get("streams") or {}})
+                return
+            if path == "/api/atc/prompt":
+                qs = urllib.parse.parse_qs(parsed.query)
+                station = "hnl" if (qs.get("station") or ["sfo"])[0] == "hnl" else "sfo"
+                st_data = engine.get_state(station, "arr")
+                self._send_json(200, {"station": station, "prompt": build_whisper_prompt(station, st_data.get("aircraft") or [])})
+                return
+            if path == "/api/atc/stt-health":
+                stt_url = str(((engine.get_config().get("atc") or {}).get("stt_url")) or "").strip().rstrip("/")
+                if not stt_url:
+                    self._send_json(200, {"configured": False, "ok": False})
+                    return
+                try:
+                    with urllib.request.urlopen(f"{stt_url}/health", timeout=2.5) as r:
+                        self._send_bytes(200, r.read(), "application/json; charset=utf-8")
+                except Exception as exc:
+                    self._send_json(200, {"configured": True, "ok": False, "error": str(exc)[:100]})
+                return
+            if path.startswith("/api/atc/stream/"):
+                view_id = path[len("/api/atc/stream/"):].strip("/")
+                if view_id not in {"radar", "sfo_dep", "hnl", "hnl_dep"}:
+                    self._send_bytes(404, b"", "text/plain")
+                    return
+                streams = ((engine.get_config().get("atc") or {}).get("streams")) or {}
+                url = str((streams.get(view_id) or {}).get("url") or "").strip()
+                if not url or not is_safe_stream_url(url):
+                    self._send_bytes(404, b"No ATC stream configured", "text/plain")
+                    return
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Icy-MetaData": "0"})
+                    upstream = urllib.request.urlopen(req, timeout=10.0)
+                except Exception:
+                    self._send_bytes(502, b"ATC stream unavailable", "text/plain")
+                    return
+                try:
+                    ctype = upstream.headers.get("Content-Type") or "audio/mpeg"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    while True:
+                        chunk = upstream.read(8192)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    upstream.close()
                 return
             if path.startswith("/api/rain/"):
                 parts = path[len("/api/rain/"):].split("/")
@@ -1509,6 +1639,38 @@ def make_handler(engine: RadarEngine):
                     self._send_json(200, {"ok": True, **res})
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
+                return
+            if parsed.path == "/api/atc/caption":
+                if not _is_lan_client(self.client_address[0]):
+                    self._send_json(403, {"error": "LAN only"})
+                    return
+                try:
+                    view_id = str(raw.get("view") or "radar").strip()
+                    if view_id not in {"radar", "sfo_dep", "hnl", "hnl_dep"}:
+                        raise ValueError("Invalid view id.")
+                    station_id = "hnl" if view_id in {"hnl", "hnl_dep"} else "sfo"
+                    view_mode = "dep" if view_id in {"sfo_dep", "hnl_dep"} else "arr"
+                    st_data = engine.get_state(station_id, view_mode)
+                    entry = engine.atc.ingest_caption(
+                        view_id,
+                        str(raw.get("text") or ""),
+                        st_data.get("aircraft") or [],
+                        label=str(raw.get("label") or ""),
+                        ts=safe_float(raw.get("ts")),
+                    )
+                    self._send_json(200, {"ok": True, "caption": entry})
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+            if parsed.path == "/api/atc/test":
+                view_id = str(raw.get("view") or "radar").strip()
+                if view_id not in {"radar", "sfo_dep", "hnl", "hnl_dep"}:
+                    view_id = "radar"
+                station_id = "hnl" if view_id in {"hnl", "hnl_dep"} else "sfo"
+                view_mode = "dep" if view_id in {"sfo_dep", "hnl_dep"} else "arr"
+                st_data = engine.get_state(station_id, view_mode)
+                entry = engine.atc.trigger_test_caption(view_id, station_id, st_data.get("aircraft") or [])
+                self._send_json(200, {"ok": True, "caption": entry})
                 return
             self._send_json(404, {"error": "Not found"})
 
