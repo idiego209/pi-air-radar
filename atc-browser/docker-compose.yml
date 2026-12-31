@@ -1,0 +1,33 @@
+services:
+  atc-browser:
+    build: .
+    container_name: atc-browser
+    restart: unless-stopped
+    shm_size: "1gb"
+    ports:
+      - "6080:6080"
+    environment:
+      - DISPLAY=:99
+      - SCREEN_WIDTH=1440
+      - SCREEN_HEIGHT=800
+      - STT_URL=http://atc-whisper:8090
+      - RADAR_URL=http://192.168.1.79:8080
+      - ATC_GATE_ACTIVE=1
+      - ATC_VAD_RMS=0.06
+      - TWR_URL=https://www.liveatc.net/hlisten.php?mount=ksfo_twr&icao=ksfo
+      - TWR_VIEW=sfo_dep
+      - TWR_STATION=sfo
+      - TWR_LABEL=SFO TWR
+      - APP_URL=https://www.liveatc.net/hlisten.php?mount=ksfo_app2_l&icao=ksfo
+      - APP_VIEW=radar
+      - APP_STATION=sfo
+      - APP_LABEL=SFO APP
+    volumes:
+      - ./profiles:/home/atc/profiles
+      - ./tap.py:/app/tap.py:ro
+    networks:
+      - atc-whisper_default
+
+networks:
+  atc-whisper_default:
+    external: true

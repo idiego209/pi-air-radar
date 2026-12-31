@@ -381,11 +381,13 @@ class AtcManager:
         )
         self._active_highlight: dict[str, dict[str, Any]] = {}
         self._last_kiosk_view = "radar"
+        self._last_kiosk_view_ts = 0.0
 
     def note_kiosk_view(self, view_id: str) -> None:
         if view_id in {"radar", "sfo_dep", "hnl", "hnl_dep"}:
             with self._lock:
                 self._last_kiosk_view = view_id
+                self._last_kiosk_view_ts = time.monotonic()
 
     def get_tap_target(self) -> dict[str, Any]:
         cfg = self._get_config()
@@ -393,6 +395,8 @@ class AtcManager:
         mode = str(atc_cfg.get("tap_target") or "auto").strip()
         with self._lock:
             kiosk_view = self._last_kiosk_view
+            kiosk_age = time.monotonic() - self._last_kiosk_view_ts if self._last_kiosk_view_ts else 9999.0
+        kiosk_active = kiosk_age < 10.0
         view = kiosk_view if mode == "auto" else (mode if mode in {"radar", "sfo_dep", "hnl", "hnl_dep"} else kiosk_view)
         station = "hnl" if view in {"hnl", "hnl_dep"} else "sfo"
         return {
@@ -400,6 +404,7 @@ class AtcManager:
             "mode": mode,
             "view": view,
             "station": station,
+            "kiosk_active": kiosk_active,
             "stt_url": str(atc_cfg.get("stt_url") or ""),
         }
 

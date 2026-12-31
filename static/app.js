@@ -1794,13 +1794,28 @@
       audio.play().catch(() => {});
     }
   }
+  function appendHighlightedText(container, text, phrase) {
+    if (phrase) {
+      const idx = text.toLowerCase().indexOf(phrase.toLowerCase());
+      if (idx >= 0) {
+        container.appendChild(document.createTextNode(text.slice(0, idx)));
+        const mark = document.createElement("mark");
+        mark.className = "atc-hit";
+        mark.textContent = text.slice(idx, idx + phrase.length);
+        container.appendChild(mark);
+        container.appendChild(document.createTextNode(text.slice(idx + phrase.length)));
+        return;
+      }
+    }
+    container.appendChild(document.createTextNode(text));
+  }
   function renderAtcBar() {
     const bar = els.atcBar;
     if (!bar) return;
     const st = state.atcStatus;
     const onRadar = isRadarSlide(state.activeSlide);
     const enabled = !(state.config && state.config.atc && state.config.atc.enabled === false);
-    const caps = (st && st.captions) || [];
+    const caps = ((st && st.captions) || []).slice(-4);
     const latest = caps.length ? caps[caps.length - 1] : null;
     if (!onRadar || !enabled || (!latest && !(st && st.has_stream))) {
       bar.classList.add("hidden");
@@ -1816,27 +1831,41 @@
     } else {
       els.atcMatchPill.classList.add("hidden");
     }
+    const sig = latest
+      ? `${state.activeSlide}:${caps.map((c) => c.id || c.ts || "").join(",")}`
+      : `${state.activeSlide}:idle:${st && st.has_stream ? 1 : 0}`;
+    if (els.atcText.dataset.sig === sig) return;
+    const prevLastId = els.atcText.dataset.lastId || "";
+    const nextLastId = latest ? String(latest.id || latest.ts || "") : "";
+    const hasNewLine = !!(nextLastId && prevLastId && nextLastId !== prevLastId && els.atcText.dataset.slide === state.activeSlide);
+    els.atcText.dataset.sig = sig;
+    els.atcText.dataset.lastId = nextLastId;
+    els.atcText.dataset.slide = state.activeSlide;
+    els.atcText.textContent = "";
     if (latest) {
-      els.atcText.textContent = "";
-      const txt = latest.text;
-      const phrase = latest.matched_phrase;
-      if (phrase) {
-        const idx = txt.toLowerCase().indexOf(phrase.toLowerCase());
-        if (idx >= 0) {
-          els.atcText.appendChild(document.createTextNode(txt.slice(0, idx)));
-          const mark = document.createElement("mark");
-          mark.className = "atc-hit";
-          mark.textContent = txt.slice(idx, idx + phrase.length);
-          els.atcText.appendChild(mark);
-          els.atcText.appendChild(document.createTextNode(txt.slice(idx + phrase.length)));
-        } else {
-          els.atcText.textContent = txt;
+      els.atcText.classList.toggle("has-fade", caps.length >= 3);
+      caps.forEach((cap, i) => {
+        const age = Math.min(3, caps.length - 1 - i);
+        const line = document.createElement("div");
+        line.className = `atc-line age-${age}` + (age === 0 && hasNewLine ? " atc-line-enter" : "");
+        if (cap.matched_callsign && age > 0) {
+          const tag = document.createElement("span");
+          tag.className = "atc-line-tag";
+          tag.textContent = cap.matched_callsign;
+          line.appendChild(tag);
         }
-      } else {
-        els.atcText.textContent = txt;
-      }
+        const body = document.createElement("span");
+        body.className = "atc-line-body";
+        appendHighlightedText(body, cap.text || "", cap.matched_phrase);
+        line.appendChild(body);
+        els.atcText.appendChild(line);
+      });
     } else {
-      els.atcText.textContent = st && st.has_stream ? "Listening for radio transmissions…" : "";
+      els.atcText.classList.remove("has-fade");
+      const empty = document.createElement("div");
+      empty.className = "atc-line age-1";
+      empty.textContent = st && st.has_stream ? "Listening for radio transmissions…" : "";
+      els.atcText.appendChild(empty);
     }
   }
   async function pollAtcStatus() {
