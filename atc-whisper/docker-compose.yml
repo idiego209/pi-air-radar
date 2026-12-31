@@ -17,8 +17,12 @@ services:
       - TRANSCRIPT_LOG=/app/logs/transcripts.jsonl
       - LOG_MAX_BYTES=52428800
       - LOG_MAX_BACKUPS=100
+      - DIGEST_DIR=/app/logs/digests
+      - OLLAMA_URL=http://192.168.1.230:11434
+      - OLLAMA_MODEL=llama3.1:8b
     volumes:
       - ./hf-cache:/root/.cache/huggingface
       - ./logs:/app/logs
       - ./app.py:/app/app.py:ro
+      - ./digest.py:/app/digest.py:ro
       - ./ui.html:/app/ui.html:ro

@@ -7,13 +7,17 @@ atc-whisper can offload transcription to the GPU with automatic CPU fallback.
 from __future__ import annotations
 
 import base64
+import datetime
 import json
 import os
+import shutil
 import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -50,11 +54,97 @@ BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "3"))
 VAD_FILTER = os.environ.get("WHISPER_VAD_FILTER", "1").strip().lower() not in {"0", "false", "no", "off"}
 PORT = int(os.environ.get("PORT", "8091"))
 RADAR_URL = os.environ.get("RADAR_URL", "http://192.168.1.79:8080").rstrip("/")
+SAVE_DATASET = os.environ.get("SAVE_DATASET", "1").strip().lower() not in {"0", "false", "no", "off"}
+DATASET_DIR = Path(os.environ.get("DATASET_DIR", r"C:\atc-whisper\dataset"))
+MAX_DATASET_MB = int(os.environ.get("MAX_DATASET_MB", "2000"))
 
 model_lock = threading.Lock()
+ds_lock = threading.Lock()
 model: WhisperModel | None = None
 stats_lock = threading.Lock()
-stats: dict[str, Any] = {"count": 0, "last_ms": None, "last_ts": None, "last_text": ""}
+stats: dict[str, Any] = {"count": 0, "saved_clips": 0, "labeled_clips": 0, "last_ms": None, "last_ts": None, "last_text": ""}
+_last_prune_ts = 0.0
+
+
+def _prune_dataset_if_needed() -> None:
+    global _last_prune_ts
+    now = time.monotonic()
+    if now - _last_prune_ts < 300.0:
+        return
+    _last_prune_ts = now
+    clips_root = DATASET_DIR / "clips"
+    if not clips_root.exists():
+        return
+    max_bytes = MAX_DATASET_MB * 1024 * 1024
+    total = sum(p.stat().st_size for p in clips_root.rglob("*.wav") if p.is_file())
+    if total <= max_bytes:
+        return
+    days = sorted([d for d in clips_root.iterdir() if d.is_dir()])
+    for day_dir in days[:-1]:
+        if total <= max_bytes * 0.85:
+            break
+        dir_bytes = sum(p.stat().st_size for p in day_dir.rglob("*") if p.is_file())
+        shutil.rmtree(day_dir, ignore_errors=True)
+        total -= dir_bytes
+
+
+def _save_dataset_clip(raw_pcm: bytes, station: str, label: str, view: str, prompt: str, text: str, elapsed_ms: int, rms: float) -> str:
+    if not SAVE_DATASET or not text:
+        return ""
+    now_dt = datetime.datetime.now()
+    day_str = now_dt.strftime("%Y-%m-%d")
+    clip_id = f"{now_dt.strftime('%H%M%S')}_{uuid.uuid4().hex[:8]}"
+    wav_rel = f"clips/{day_str}/{clip_id}.wav"
+    wav_abs = DATASET_DIR / wav_rel
+    dur_s = round((len(raw_pcm) / 2) / SAMPLE_RATE, 2)
+    with ds_lock:
+        try:
+            wav_abs.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(wav_abs), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(SAMPLE_RATE)
+                wf.writeframes(raw_pcm)
+            entry = {
+                "clip_id": clip_id,
+                "ts": round(time.time(), 2),
+                "day": day_str,
+                "station": station,
+                "label": label,
+                "view": view,
+                "model": MODEL_NAME,
+                "elapsed_ms": elapsed_ms,
+                "dur_s": dur_s,
+                "rms": round(rms, 4),
+                "prompt": prompt,
+                "text": text,
+                "wav_rel": wav_rel,
+            }
+            with open(DATASET_DIR / "manifest.jsonl", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+            _prune_dataset_if_needed()
+            with stats_lock:
+                stats["saved_clips"] = int(stats["saved_clips"]) + 1
+            return clip_id
+        except OSError:
+            return ""
+
+
+def _dataset_stats() -> dict[str, Any]:
+    clips_root = DATASET_DIR / "clips"
+    size_bytes = sum(p.stat().st_size for p in clips_root.rglob("*.wav") if p.is_file()) if clips_root.exists() else 0
+    clip_count = sum(1 for p in clips_root.rglob("*.wav") if p.is_file()) if clips_root.exists() else 0
+    days = sorted([d.name for d in clips_root.iterdir() if d.is_dir()]) if clips_root.exists() else []
+    lbl_file = DATASET_DIR / "labels.jsonl"
+    lbl_count = sum(1 for _ in open(lbl_file, "r", encoding="utf-8", errors="ignore")) if lbl_file.exists() else 0
+    return {
+        "enabled": SAVE_DATASET,
+        "clips": clip_count,
+        "labeled": lbl_count,
+        "size_mb": round(size_bytes / (1024 * 1024), 2),
+        "max_mb": MAX_DATASET_MB,
+        "days": days,
+    }
 
 
 def _prepare_audio(audio_f32: np.ndarray) -> np.ndarray:
@@ -94,7 +184,11 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        if urllib.parse.urlsplit(self.path).path != "/health":
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/dataset/stats":
+            self._send_json(200, _dataset_stats())
+            return
+        if path != "/health":
             self._send_json(404, {"error": "not found"})
             return
         with stats_lock:
@@ -106,11 +200,41 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
             "compute_type": COMPUTE_TYPE,
             "beam_size": BEAM_SIZE,
             "vad_filter": VAD_FILTER,
+            "save_dataset": SAVE_DATASET,
             "stats": snap,
         })
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/dataset/label":
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                if length <= 0 or length > 8192:
+                    self._send_json(400, {"error": "invalid body"})
+                    return
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                cid = str(body.get("clip_id") or "").strip()
+                if not cid:
+                    self._send_json(400, {"error": "missing clip_id"})
+                    return
+                DATASET_DIR.mkdir(parents=True, exist_ok=True)
+                with ds_lock:
+                    with open(DATASET_DIR / "labels.jsonl", "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({
+                            "clip_id": cid,
+                            "matched_callsign": body.get("matched_callsign"),
+                            "matched_phrase": body.get("matched_phrase"),
+                            "confidence": float(body.get("confidence") or 0.0),
+                            "filtered": str(body.get("filtered") or ""),
+                            "text": str(body.get("text") or ""),
+                            "ts": round(time.time(), 2),
+                        }, separators=(",", ":")) + "\n")
+                with stats_lock:
+                    stats["labeled_clips"] = int(stats["labeled_clips"]) + 1
+                self._send_json(200, {"ok": True})
+            except Exception as exc:
+                self._send_json(400, {"error": str(exc)[:120]})
+            return
         if parsed.path != "/transcribe":
             self._send_json(404, {"error": "not found"})
             return
@@ -141,6 +265,7 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
 
         t0 = time.monotonic()
         pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        orig_rms = float(np.sqrt(np.mean(pcm * pcm))) if pcm.size else 0.0
         prepared = _prepare_audio(pcm)
         with model_lock:
             segments, _ = model.transcribe(
@@ -162,6 +287,9 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
             )
             text = " ".join(s.text.strip() for s in segments).strip()
         elapsed_ms = int(round((time.monotonic() - t0) * 1000))
+        label = str(self.headers.get("X-Atc-Label") or "")[:24]
+        view = str(self.headers.get("X-Atc-View") or "")[:24]
+        clip_id = _save_dataset_clip(raw, station, label, view, prompt, text, elapsed_ms, orig_rms)
 
         with stats_lock:
             stats["count"] = int(stats["count"]) + 1
@@ -177,6 +305,7 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
             "model": MODEL_NAME,
             "device": "cuda",
             "elapsed_ms": elapsed_ms,
+            "clip_id": clip_id,
         })
 
 

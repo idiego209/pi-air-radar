@@ -128,11 +128,22 @@
       </div>
     </div>
     <div class="links">
+      <button type="button" class="pill" id="btn-digest" style="border-color:var(--em);color:var(--em)">Daily Digest</button>
       <a href="https://radar.lan">Radar</a>
       <a href="https://atc.lan">LiveATC</a>
       <a href="https://dash.lan">Dashboard</a>
     </div>
   </header>
+
+  <section id="digest-panel" class="controls" style="display:none;border-color:rgba(52,211,153,0.45)">
+    <div class="row" style="justify-content:space-between">
+      <strong style="font-family:var(--mono);font-size:12px;color:var(--em);letter-spacing:0.08em" id="digest-title">DAILY OPERATIONS BRIEFING</strong>
+      <span class="sub" id="digest-src"></span>
+    </div>
+    <div id="digest-narrative" style="font-size:13.5px;line-height:1.45;color:var(--text)"></div>
+    <div id="digest-bars" style="display:grid;grid-template-columns:repeat(24,1fr);gap:3px;align-items:end;height:44px;padding-top:4px"></div>
+    <div id="digest-extras" class="sub" style="line-height:1.45"></div>
+  </section>
 
   <section class="stats">
     <div class="stat"><div class="stat-k">Transcriptions</div><div class="stat-v cy" id="st-total">—</div></div>
@@ -331,6 +342,43 @@
     el.addEventListener("change", load);
   }
   els.btnRefresh.addEventListener("click", load);
+  const btnDigest = document.getElementById("btn-digest");
+  const digestPanel = document.getElementById("digest-panel");
+  if (btnDigest && digestPanel) {
+    btnDigest.addEventListener("click", async () => {
+      if (digestPanel.style.display === "block") { digestPanel.style.display = "none"; return; }
+      digestPanel.style.display = "block";
+      document.getElementById("digest-narrative").textContent = "Generating daily briefing…";
+      try {
+        const r = await fetch("/digest", { cache: "no-store" });
+        if (!r.ok) return;
+        const d = await r.json();
+        document.getElementById("digest-title").textContent = `DAILY OPERATIONS BRIEFING · ${d.date}`;
+        document.getElementById("digest-src").textContent = `Source: ${d.narrative_source} · ${d.gpu_clips} GPU / ${d.cpu_clips} CPU`;
+        document.getElementById("digest-narrative").textContent = d.narrative || "";
+        const bars = document.getElementById("digest-bars");
+        bars.textContent = "";
+        const hrs = d.hourly || [];
+        const maxV = Math.max(1, ...hrs);
+        hrs.forEach((v, h) => {
+          const b = document.createElement("div");
+          b.title = `${String(h).padStart(2, "0")}:00 PT — ${v} calls`;
+          b.style.height = `${Math.max(2, Math.round((v / maxV) * 38))}px`;
+          b.style.background = v > 0 ? (v === maxV ? "#34d399" : "#22d3ee") : "rgba(126,160,180,0.18)";
+          b.style.borderRadius = "2px";
+          bars.appendChild(b);
+        });
+        const extras = [];
+        const hv = (d.notable_heavies || []).slice(0, 6).map((x) => `${x.callsign}(${x.airline})`).join(", ");
+        if (hv) extras.push(`Heavies/Intl: ${hv}`);
+        const ah = (d.alias_candidates || []).slice(0, 6).map((x) => `"${x[0]}"(${x[1]})`).join(", ");
+        if (ah) extras.push(`Unmatched hints: ${ah}`);
+        document.getElementById("digest-extras").textContent = extras.join("  ·  ");
+      } catch (_e) {
+        document.getElementById("digest-narrative").textContent = "Failed to generate digest.";
+      }
+    });
+  }
   load();
   setInterval(() => { if (els.chkAuto.checked) load(); }, 5000);
 })();

@@ -44,6 +44,9 @@ PORT = int(os.environ.get("PORT", "8090"))
 TRANSCRIPT_LOG = os.environ.get("TRANSCRIPT_LOG", "/app/logs/transcripts.jsonl")
 LOG_MAX_BYTES = int(os.environ.get("LOG_MAX_BYTES", str(50 * 1024 * 1024)))
 LOG_MAX_BACKUPS = int(os.environ.get("LOG_MAX_BACKUPS", "100"))
+DIGEST_DIR = os.environ.get("DIGEST_DIR", "/app/logs/digests")
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "")
 VAD_FILTER = os.environ.get("WHISPER_VAD_FILTER", "1").strip().lower() not in {"0", "false", "no", "off"}
 _TEMP_RAW = os.environ.get("WHISPER_TEMPERATURE", "0.0").strip()
 TEMPERATURES: float | list[float] = (
@@ -331,7 +334,7 @@ def _http_post_json(url: str, body: dict[str, Any], timeout: float = 5.0) -> dic
             return {}
 
 
-def _try_remote_transcribe(raw_pcm: bytes, station: str, prompt: str) -> tuple[str, str] | None:
+def _try_remote_transcribe(raw_pcm: bytes, station: str, prompt: str, label: str = "", view: str = "") -> tuple[str, str, str] | None:
     """Offload transcription to REMOTE_STT_URL (e.g. GamingPC RTX GPU) if reachable."""
     global remote_down_until, remote_last_model
     if not REMOTE_STT_URL:
@@ -351,6 +354,8 @@ def _try_remote_transcribe(raw_pcm: bytes, station: str, prompt: str) -> tuple[s
         headers = {
             "Content-Type": "application/octet-stream",
             "User-Agent": "AtcWhisperProxy/1.0",
+            "X-Atc-Label": label,
+            "X-Atc-View": view,
         }
         if prompt:
             headers["X-Atc-Prompt-B64"] = base64.b64encode(prompt.encode("utf-8")).decode("ascii")
@@ -366,7 +371,7 @@ def _try_remote_transcribe(raw_pcm: bytes, station: str, prompt: str) -> tuple[s
             rmodel = f"gpu:{res.get('model') or 'remote'}"
             with remote_lock:
                 remote_last_model = rmodel
-            return str(res.get("text") or ""), rmodel
+            return str(res.get("text") or ""), rmodel, str(res.get("clip_id") or "")
     except Exception as exc:
         with remote_lock:
             remote_down_until = time.monotonic() + 20.0
@@ -374,14 +379,33 @@ def _try_remote_transcribe(raw_pcm: bytes, station: str, prompt: str) -> tuple[s
     return None
 
 
-def _transcribe_with_backend(raw_pcm: bytes, audio_f32: np.ndarray, station: str) -> tuple[str, str]:
+def _send_remote_label(clip_id: str, payload: dict[str, Any]) -> None:
+    if not REMOTE_STT_URL or not clip_id:
+        return
+    def _post() -> None:
+        try:
+            body = json.dumps({**payload, "clip_id": clip_id}).encode("utf-8")
+            req = urllib.request.Request(
+                f"{REMOTE_STT_URL}/dataset/label",
+                data=body,
+                headers={"Content-Type": "application/json", "User-Agent": "AtcWhisperProxy/1.0"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3.0):
+                pass
+        except Exception:
+            pass
+    threading.Thread(target=_post, daemon=True, name="gpu-label-feedback").start()
+
+
+def _transcribe_with_backend(raw_pcm: bytes, audio_f32: np.ndarray, station: str, label: str = "", view: str = "") -> tuple[str, str, str]:
     prompt = ""
     try:
         res = _http_get_json(f"{RADAR_URL}/api/atc/prompt?station={station}", timeout=3.0)
         prompt = str(res.get("prompt") or "")
     except Exception:
         pass
-    remote = _try_remote_transcribe(raw_pcm, station, prompt)
+    remote = _try_remote_transcribe(raw_pcm, station, prompt, label=label, view=view)
     if remote is not None:
         return remote
     prepared = _prepare_audio(audio_f32)
@@ -405,7 +429,7 @@ def _transcribe_with_backend(raw_pcm: bytes, audio_f32: np.ndarray, station: str
             condition_on_previous_text=False,
         )
         text = " ".join(s.text.strip() for s in segments).strip()
-    return text, MODEL_NAME
+    return text, MODEL_NAME, ""
 
 
 def _transcribe(audio_f32: np.ndarray, station: str) -> str:
@@ -580,6 +604,19 @@ class HealthHandler(BaseHTTPRequestHandler):
             except OSError:
                 self._send_json(404, {"error": "ui.html missing"})
             return
+        if parsed.path == "/digest":
+            from digest import generate_digest
+            qs = urllib.parse.parse_qs(parsed.query)
+            day = (qs.get("date") or [None])[0]
+            try:
+                res = generate_digest(
+                    TRANSCRIPT_LOG, LOG_MAX_BACKUPS, target_date=day,
+                    ollama_url=OLLAMA_URL, ollama_model=OLLAMA_MODEL, save_dir=DIGEST_DIR,
+                )
+                self._send_json(200, res)
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)[:160]})
+            return
         if parsed.path == "/transcripts":
             qs = urllib.parse.parse_qs(parsed.query)
             try:
@@ -616,6 +653,17 @@ class HealthHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/digest/generate":
+            from digest import generate_digest
+            try:
+                res = generate_digest(
+                    TRANSCRIPT_LOG, LOG_MAX_BACKUPS, target_date=None,
+                    ollama_url=OLLAMA_URL, ollama_model=OLLAMA_MODEL, save_dir=DIGEST_DIR,
+                )
+                self._send_json(200, res)
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)[:160]})
+            return
         if parsed.path != "/transcribe":
             self._send_json(404, {"error": "not found"})
             return
@@ -645,7 +693,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
         dur_s = round(pcm.size / SAMPLE_RATE, 2)
         peak_rms = round(float(np.sqrt(np.mean(pcm * pcm))), 4) if pcm.size else 0.0
-        raw_text, used_model = _transcribe_with_backend(raw, pcm, station)
+        raw_text, used_model, clip_id = _transcribe_with_backend(raw, pcm, station, label=label, view=view_id)
         text, filtered_reason = _clean_transcript_with_reason(raw_text)
         elapsed_ms = int(round((time.monotonic() - t0) * 1000))
 
@@ -695,6 +743,14 @@ class HealthHandler(BaseHTTPRequestHandler):
             "raw_text": raw_text, "text": text, "filtered": filtered_reason,
             "matched_callsign": matched_callsign, "matched_phrase": matched_phrase, "confidence": confidence,
         })
+        if clip_id:
+            _send_remote_label(clip_id, {
+                "matched_callsign": matched_callsign,
+                "matched_phrase": matched_phrase,
+                "confidence": confidence,
+                "filtered": filtered_reason,
+                "text": text,
+            })
         self._send_json(200, {"ok": True, "text": text, "model": used_model, "filtered": filtered_reason, "posted": posted, "elapsed_ms": elapsed_ms})
 
 
