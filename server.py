@@ -162,6 +162,13 @@ AIRPORT_RUNWAYS: dict[str, list[dict[str, Any]]] = {
     ],
 }
 
+# Verified OpenStreetMap taxiway centerlines + FAA designators for KSFO & PHNL.
+TAXIWAYS_PATH = ROOT_DIR / "taxiways.json"
+try:
+    AIRPORT_TAXIWAYS: dict[str, dict[str, Any]] = json.loads(TAXIWAYS_PATH.read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError):
+    AIRPORT_TAXIWAYS = {}
+
 VALID_SCREENS = ("radar", "sfo_dep", "hnl", "hnl_dep", "weather", "space", "network", "unifi", "clock")
 VALID_FILTER_MODES = ("airport", "arrivals", "departures", "all", "airborne", "commercial", "ga_heli")
 TIME_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -824,7 +831,7 @@ class TileCache:
 
     def get_tile(self, z: int, x: int, y: int, layer: str = "dark") -> tuple[bytes, str] | None:
         layer_key = "sat" if layer == "sat" else "dark"
-        max_z = 16 if layer_key == "sat" else 14
+        max_z = 18 if layer_key == "sat" else 14
         if not (0 <= z <= max_z):
             return None
         max_xy = (1 << z) - 1
@@ -1406,6 +1413,7 @@ class RadarEngine:
             "airports": airports,
             "waypoints": waypoints,
             "runways": AIRPORT_RUNWAYS.get(ap_code, []),
+            "taxiways": AIRPORT_TAXIWAYS.get(ap_code, {"segments": [], "labels": []}),
             "rain_frames": rain_frames,
             "aircraft": aircraft_copy,
         }

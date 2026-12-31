@@ -21,9 +21,9 @@
   const SLIDE_IDS = ["radar", "sfo_dep", "hnl", "hnl_dep", "weather", "space", "network", "unifi", "clock"];
   const RADAR_META = {
     radar:   { station: "sfo", view: "arr", cfgKey: null,            layer: "dark", title: "SFO ARRIVALS", ranges: [15, 35, 60, 100] },
-    sfo_dep: { station: "sfo", view: "dep", cfgKey: "sfo_dep_radar", layer: "sat",  title: "SFO LIVE",     ranges: [1.5, 2.2, 4, 8] },
+    sfo_dep: { station: "sfo", view: "dep", cfgKey: "sfo_dep_radar", layer: "sat",  title: "SFO LIVE",     ranges: [0.5, 1.5, 2.2, 4, 8] },
     hnl:     { station: "hnl", view: "arr", cfgKey: "hnl_radar",     layer: "dark", title: "HNL ARRIVALS", ranges: [15, 35, 60, 100] },
-    hnl_dep: { station: "hnl", view: "dep", cfgKey: "hnl_dep_radar", layer: "sat",  title: "HNL LIVE",     ranges: [1.5, 2.4, 4, 8] },
+    hnl_dep: { station: "hnl", view: "dep", cfgKey: "hnl_dep_radar", layer: "sat",  title: "HNL LIVE",     ranges: [0.5, 1.5, 2.4, 4, 8] },
   };
   const SLIDE_TITLES = {
     radar: "APPROACH",
@@ -258,7 +258,7 @@
     const nmPerPx = radiusNm / Math.max(120, radiusPx);
     const metersPerPx = nmPerPx * 1852;
     const z = Math.log2((156543.03392 * cosLat) / metersPerPx);
-    const maxZ = layer === "sat" ? 15 : 12;
+    const maxZ = layer === "sat" ? 18 : 12;
     return Math.max(5, Math.min(maxZ, Math.round(z)));
   }
 
@@ -922,68 +922,187 @@
   }
 
   function drawRunways(cfg, occupiedBoxes) {
+    const twy = (state.data && state.data.taxiways) || { segments: [], labels: [] };
+    if (cfg.radius_nm <= 4.0 && twy.segments && twy.segments.length) {
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const seg of twy.segments) {
+        const pts = seg.pts;
+        if (!pts || pts.length < 2) continue;
+        ctx.strokeStyle = seg.major
+          ? (cfg.radius_nm <= 1.5 ? "rgba(250, 204, 21, 0.56)" : "rgba(250, 204, 21, 0.36)")
+          : (cfg.radius_nm <= 1.5 ? "rgba(250, 204, 21, 0.36)" : "rgba(250, 204, 21, 0.2)");
+        ctx.lineWidth = seg.major ? (cfg.radius_nm <= 0.6 ? 2.4 : 1.5) : (cfg.radius_nm <= 0.6 ? 1.5 : 0.9);
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const pt = projectToCanvas(pts[i][0], pts[i][1], cfg);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     const list = (state.data && state.data.runways) || [];
     if (!list.length) return;
-    const pxPerNm = state.radiusPx / Math.max(0.5, cfg.radius_nm);
+    const pxPerNm = state.radiusPx / Math.max(0.25, cfg.radius_nm);
     const pxPerFt = pxPerNm / 6076.12;
     for (const rwy of list) {
       const p1 = projectToCanvas(rwy.lat1, rwy.lon1, cfg);
       const p2 = projectToCanvas(rwy.lat2, rwy.lon2, cfg);
-      const wPx = Math.max(4, Math.min(22, (rwy.width_ft || 150) * pxPerFt * 1.6));
+      const wPx = Math.max(4, Math.min(34, (rwy.width_ft || 150) * pxPerFt * (cfg.radius_nm <= 0.8 ? 1.15 : 1.6)));
       const dx = p2.x - p1.x;
       const dy = p2.y - p1.y;
       const len = Math.hypot(dx, dy) || 1;
       const ux = dx / len;
       const uy = dy / len;
+      const nxu = -uy;
+      const nyu = ux;
 
       ctx.save();
       ctx.lineCap = "butt";
       // Dark outer shoulder outline
-      ctx.strokeStyle = "rgba(3, 8, 16, 0.85)";
+      ctx.strokeStyle = "rgba(3, 8, 16, 0.88)";
       ctx.lineWidth = wPx + 4;
       ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
       // Runway surface
-      ctx.strokeStyle = "rgba(30, 41, 59, 0.78)";
+      ctx.strokeStyle = cfg.radius_nm <= 0.8 ? "rgba(15, 23, 36, 0.72)" : "rgba(30, 41, 59, 0.78)";
       ctx.lineWidth = wPx;
       ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
-      // Threshold end ticks
-      const nx = -uy * (wPx * 0.46);
-      const ny = ux * (wPx * 0.46);
-      ctx.strokeStyle = "rgba(34, 211, 238, 0.8)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(p1.x + nx, p1.y + ny); ctx.lineTo(p1.x - nx, p1.y - ny);
-      ctx.moveTo(p2.x + nx, p2.y + ny); ctx.lineTo(p2.x - nx, p2.y - ny);
-      ctx.stroke();
+      // Painted edge lines at close zoom
+      if (cfg.radius_nm <= 2.4 && wPx >= 8) {
+        ctx.strokeStyle = "rgba(226, 232, 240, 0.5)";
+        ctx.lineWidth = 1;
+        const eo = wPx * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(p1.x + nxu * eo, p1.y + nyu * eo); ctx.lineTo(p2.x + nxu * eo, p2.y + nyu * eo);
+        ctx.moveTo(p1.x - nxu * eo, p1.y - nyu * eo); ctx.lineTo(p2.x - nxu * eo, p2.y - nyu * eo);
+        ctx.stroke();
+      }
+      // Piano-key threshold stripes at close surface zoom
+      if (wPx >= 11 && len >= 140) {
+        const stripeLen = Math.min(18, len * 0.045);
+        const nStripes = wPx >= 18 ? 6 : 4;
+        ctx.strokeStyle = "rgba(241, 245, 249, 0.82)";
+        ctx.lineWidth = 1.4;
+        for (const [endP, dir] of [[p1, 1], [p2, -1]]) {
+          for (let s = 0; s < nStripes; s++) {
+            const frac = (s + 0.5) / nStripes - 0.5;
+            const latOff = frac * wPx * 0.82;
+            const sx = endP.x + nxu * latOff + ux * dir * 3;
+            const sy = endP.y + nyu * latOff + uy * dir * 3;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx + ux * dir * stripeLen, sy + uy * dir * stripeLen);
+            ctx.stroke();
+          }
+        }
+        // Aiming-point touchdown blocks (~1,000 ft from threshold)
+        const aimDist = 1000 * pxPerFt;
+        if (aimDist > 24 && aimDist * 2.6 < len) {
+          ctx.fillStyle = "rgba(241, 245, 249, 0.72)";
+          const bw = Math.max(2, wPx * 0.16);
+          const bl = Math.max(6, Math.min(14, 150 * pxPerFt));
+          for (const [endP, dir] of [[p1, 1], [p2, -1]]) {
+            const ax = endP.x + ux * dir * aimDist;
+            const ay = endP.y + uy * dir * aimDist;
+            for (const side of [-1, 1]) {
+              ctx.save();
+              ctx.translate(ax + nxu * side * (wPx * 0.26), ay + nyu * side * (wPx * 0.26));
+              ctx.rotate(Math.atan2(dy, dx));
+              ctx.fillRect(-bl / 2, -bw / 2, bl, bw);
+              ctx.restore();
+            }
+          }
+        }
+      } else {
+        // Threshold end ticks when zoomed farther out
+        const nx = nxu * (wPx * 0.46);
+        const ny = nyu * (wPx * 0.46);
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.8)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(p1.x + nx, p1.y + ny); ctx.lineTo(p1.x - nx, p1.y - ny);
+        ctx.moveTo(p2.x + nx, p2.y + ny); ctx.lineTo(p2.x - nx, p2.y - ny);
+        ctx.stroke();
+      }
       // Dashed centerline
-      ctx.strokeStyle = "rgba(226, 232, 240, 0.55)";
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.65)";
+      ctx.lineWidth = cfg.radius_nm <= 0.8 ? 1.4 : 1.1;
       ctx.setLineDash([7, 7]);
-      ctx.beginPath(); ctx.moveTo(p1.x + ux * 8, p1.y + uy * 8); ctx.lineTo(p2.x - ux * 8, p2.y - uy * 8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p1.x + ux * 16, p1.y + uy * 16); ctx.lineTo(p2.x - ux * 16, p2.y - uy * 16); ctx.stroke();
       ctx.setLineDash([]);
 
       if (len >= 95) {
-        // Bold threshold labels pushed slightly outside each end
         ctx.font = "700 10px ui-monospace, Menlo, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.lineJoin = "round";
-        ctx.lineWidth = 3;
-        const off = 16;
-        const lx1 = p1.x - ux * off;
-        const ly1 = p1.y - uy * off;
-        const lx2 = p2.x + ux * off;
-        const ly2 = p2.y + uy * off;
-        ctx.strokeStyle = "rgba(3, 8, 16, 0.92)";
-        ctx.strokeText(rwy.end1, lx1, ly1);
-        ctx.strokeText(rwy.end2, lx2, ly2);
-        ctx.fillStyle = "rgba(165, 243, 252, 0.95)";
-        ctx.fillText(rwy.end1, lx1, ly1);
-        ctx.fillText(rwy.end2, lx2, ly2);
-        if (occupiedBoxes) {
-          occupiedBoxes.push({ x: lx1 - 14, y: ly1 - 7, w: 28, h: 14 });
-          occupiedBoxes.push({ x: lx2 - 14, y: ly2 - 7, w: 28, h: 14 });
+        const off = 18;
+        const pts = [[rwy.end1, p1.x - ux * off, p1.y - uy * off], [rwy.end2, p2.x + ux * off, p2.y + uy * off]];
+        for (const [label, lx, ly] of pts) {
+          if (lx < -20 || lx > state.width + 20 || ly < -20 || ly > state.height + 20) continue;
+          const tw = ctx.measureText(label).width;
+          const bx = lx - tw / 2 - 4;
+          const by = ly - 7;
+          ctx.fillStyle = "rgba(5, 12, 22, 0.9)";
+          ctx.strokeStyle = "rgba(34, 211, 238, 0.72)";
+          ctx.lineWidth = 1;
+          ctx.fillRect(bx, by, tw + 8, 14);
+          ctx.strokeRect(bx, by, tw + 8, 14);
+          ctx.fillStyle = "rgba(207, 250, 254, 0.98)";
+          ctx.fillText(label, lx, ly + 0.5);
+          if (occupiedBoxes) occupiedBoxes.push({ x: bx - 2, y: by - 2, w: tw + 12, h: 18 });
         }
+        // Subtle runway ID/width tag near midpoint at 0.5-1.5 NM
+        if (cfg.radius_nm <= 1.5 && len >= 260) {
+          const mx = (p1.x + p2.x) / 2;
+          const my = (p1.y + p2.y) / 2;
+          if (mx > 30 && mx < state.width - 30 && my > 30 && my < state.height - 30) {
+            ctx.save();
+            ctx.translate(mx, my);
+            let ang = Math.atan2(dy, dx);
+            if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI;
+            ctx.rotate(ang);
+            ctx.font = "700 8.5px ui-monospace, Menlo, monospace";
+            ctx.fillStyle = "rgba(207, 250, 254, 0.65)";
+            ctx.fillText(`${rwy.name} · ${rwy.width_ft || 150}ft`, 0, -(wPx * 0.5 + 7));
+            ctx.restore();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // FAA-style yellow taxiway designator badges (major <= 2.4 NM, connectors <= 1.5 NM).
+    if (cfg.radius_nm <= 2.4 && twy.labels && twy.labels.length) {
+      const placed = occupiedBoxes ? occupiedBoxes.slice() : [];
+      const showSub = cfg.radius_nm <= 1.5;
+      const ordered = twy.labels.slice().sort((a, b) => (b.major ? 1 : 0) - (a.major ? 1 : 0));
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const lbl of ordered) {
+        if (!lbl.major && !showSub) continue;
+        const p = projectToCanvas(lbl.lat, lbl.lon, cfg);
+        if (p.x < 24 || p.x > state.width - 24 || p.y < 36 || p.y > state.height - 62) continue;
+        ctx.font = lbl.major ? "800 9.5px ui-monospace, Menlo, monospace" : "700 8px ui-monospace, Menlo, monospace";
+        const tw = ctx.measureText(lbl.ref).width;
+        const bw = Math.max(lbl.major ? 14 : 13, tw + 6);
+        const bh = lbl.major ? 13 : 11;
+        const bx = p.x - bw / 2;
+        const by = p.y - bh / 2;
+        const hit = placed.some((b) => bx < b.x + b.w + 3 && bx + bw + 3 > b.x && by < b.y + b.h + 2 && by + bh + 2 > b.y);
+        if (hit) continue;
+        ctx.fillStyle = "rgba(12, 14, 18, 0.9)";
+        ctx.strokeStyle = lbl.major ? "#facc15" : "rgba(250, 204, 21, 0.65)";
+        ctx.lineWidth = lbl.major ? 1.2 : 0.9;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.fillStyle = lbl.major ? "#fef08a" : "#fde68a";
+        ctx.fillText(lbl.ref, p.x, p.y + 0.5);
+        placed.push({ x: bx, y: by, w: bw, h: bh });
       }
       ctx.restore();
     }
@@ -1336,7 +1455,12 @@
     const meta = currentRadarMeta();
     const presets = meta.ranges || [15, 35, 60, 100];
     els.rangeButtons.forEach((btn, i) => {
-      const r = presets[i] != null ? presets[i] : Number(btn.dataset.range);
+      if (i >= presets.length) {
+        btn.classList.add("hidden");
+        return;
+      }
+      btn.classList.remove("hidden");
+      const r = presets[i];
       btn.dataset.range = String(r);
       btn.classList.toggle("active", Math.abs(r - Number(cfg.radius_nm)) < 0.05);
       if (cfg.units === "metric") {
