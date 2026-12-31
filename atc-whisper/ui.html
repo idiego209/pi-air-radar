@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ATC Whisper · Searchable Radio Log</title>
+<style>
+  :root {
+    --bg: #050c12;
+    --card: #0a1620;
+    --card2: #0d1d2b;
+    --border: rgba(56, 189, 248, 0.22);
+    --text: #e6f4fa;
+    --dim: #7ea0b4;
+    --cyan: #22d3ee;
+    --em: #34d399;
+    --amber: #fbbf24;
+    --red: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 18px 18px 40px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+    justify-content: space-between; margin-bottom: 14px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .dot {
+    width: 10px; height: 10px; border-radius: 50%; background: var(--em);
+    box-shadow: 0 0 10px var(--em);
+  }
+  h1 { margin: 0; font-size: 17px; letter-spacing: 0.08em; font-family: var(--mono); }
+  .sub { color: var(--dim); font-size: 12px; font-family: var(--mono); }
+  .links a {
+    color: var(--cyan); text-decoration: none; font-family: var(--mono); font-size: 11px;
+    border: 1px solid var(--border); padding: 4px 8px; border-radius: 6px; margin-left: 6px;
+  }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px; margin-bottom: 14px;
+  }
+  .stat {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+  }
+  .stat-k { font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; color: var(--dim); text-transform: uppercase; }
+  .stat-v { font-family: var(--mono); font-size: 20px; font-weight: 700; margin-top: 2px; color: var(--text); }
+  .stat-v.em { color: var(--em); }
+  .stat-v.cy { color: var(--cyan); }
+  .stat-v.am { color: var(--amber); }
+  .controls {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input[type="search"], select {
+    background: #061018; color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 10px; font-size: 13px; outline: none;
+  }
+  input[type="search"] { flex: 1; min-width: 220px; }
+  input[type="search"]:focus { border-color: var(--cyan); }
+  .pill {
+    appearance: none; background: #07121b; color: var(--dim); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 10px; font-family: var(--mono); font-size: 11px;
+    font-weight: 700; cursor: pointer;
+  }
+  .pill.active { background: rgba(34,211,238,0.16); color: var(--cyan); border-color: var(--cyan); }
+  .chk { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dim); cursor: pointer; user-select: none; }
+  .top-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; align-items: center; }
+  .chip-label { font-family: var(--mono); font-size: 10px; color: var(--dim); letter-spacing: 0.08em; margin-right: 4px; }
+  .chip {
+    background: var(--card2); border: 1px solid var(--border); border-radius: 5px;
+    padding: 2px 7px; font-family: var(--mono); font-size: 11px; color: var(--text); cursor: pointer;
+  }
+  .chip:hover { border-color: var(--em); color: var(--em); }
+  .list { display: flex; flex-direction: column; gap: 6px; }
+  .item {
+    background: var(--card); border: 1px solid rgba(56,189,248,0.14);
+    border-radius: 8px; padding: 9px 12px; display: grid;
+    grid-template-columns: 74px 72px 1fr auto; gap: 10px; align-items: baseline;
+  }
+  .item.alert-emergency { border-color: rgba(239,68,68,0.7); background: rgba(127,29,29,0.18); }
+  .item.alert-go_around { border-color: rgba(251,146,60,0.65); background: rgba(124,45,18,0.16); }
+  .item.alert-hold { border-color: rgba(250,204,21,0.55); background: rgba(113,63,18,0.12); }
+  .item.filtered { opacity: 0.45; }
+  .ts { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .feed {
+    font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 2px 6px;
+    border-radius: 4px; text-align: center; border: 1px solid var(--border);
+  }
+  .feed.sfo-twr { color: #22d3ee; border-color: rgba(34,211,238,0.45); background: rgba(34,211,238,0.1); }
+  .feed.sfo-app { color: #60a5fa; border-color: rgba(96,165,250,0.45); background: rgba(96,165,250,0.1); }
+  .feed.hnl-twr { color: #34d399; border-color: rgba(52,211,153,0.45); background: rgba(52,211,153,0.1); }
+  .feed.hnl-app { color: #a78bfa; border-color: rgba(167,139,250,0.45); background: rgba(167,139,250,0.1); }
+  .txt { line-height: 1.38; font-size: 13.5px; word-break: break-word; }
+  mark { background: rgba(52,211,153,0.25); color: #a7f3d0; border-radius: 3px; padding: 0 2px; }
+  .right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .cs {
+    font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
+    color: #6ee7b7; border: 1px solid rgba(52,211,153,0.5); background: rgba(52,211,153,0.14); cursor: pointer;
+  }
+  .alrt {
+    font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 3px; letter-spacing: 0.06em;
+    color: #fed7aa; border: 1px solid #fb923c; background: rgba(251,146,60,0.24);
+  }
+  .alrt.emergency { color: #fecaca; border-color: #ef4444; background: rgba(239,68,68,0.3); }
+  .empty { text-align: center; color: var(--dim); padding: 36px; font-family: var(--mono); }
+  @media (max-width: 720px) {
+    .item { grid-template-columns: 1fr; gap: 5px; }
+    .right { flex-direction: row; align-items: center; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <span class="dot"></span>
+      <div>
+        <h1>ATC WHISPER · RADIO LOG</h1>
+        <div class="sub" id="model-line">Loading status…</div>
+      </div>
+    </div>
+    <div class="links">
+      <a href="https://radar.lan">Radar</a>
+      <a href="https://atc.lan">LiveATC</a>
+      <a href="https://dash.lan">Dashboard</a>
+    </div>
+  </header>
+
+  <section class="stats">
+    <div class="stat"><div class="stat-k">Transcriptions</div><div class="stat-v cy" id="st-total">—</div></div>
+    <div class="stat"><div class="stat-k">Callsign Match</div><div class="stat-v em" id="st-match">—</div></div>
+    <div class="stat"><div class="stat-k">Median Latency</div><div class="stat-v" id="st-p50">—</div></div>
+    <div class="stat"><div class="stat-k">Alerts</div><div class="stat-v am" id="st-alerts">—</div></div>
+    <div class="stat"><div class="stat-k">Active Runways</div><div class="stat-v" style="font-size:15px" id="st-rw">—</div></div>
+  </section>
+
+  <section class="controls">
+    <div class="row">
+      <input type="search" id="q" placeholder="Search callsign, phrase, runway (e.g. AFR80E, go around, 28L, shoreline)…">
+      <select id="limit">
+        <option value="100">Last 100</option>
+        <option value="250" selected>Last 250</option>
+        <option value="500">Last 500</option>
+      </select>
+      <button class="pill" id="btn-refresh">Refresh</button>
+    </div>
+    <div class="row">
+      <button class="pill active" data-label="">ALL</button>
+      <button class="pill" data-label="SFO TWR">SFO TWR</button>
+      <button class="pill" data-label="SFO APP">SFO APP</button>
+      <button class="pill" data-label="HNL TWR">HNL TWR</button>
+      <button class="pill" data-label="HNL APP">HNL APP</button>
+      <label class="chk"><input type="checkbox" id="chk-matched"> Matched only</label>
+      <label class="chk"><input type="checkbox" id="chk-alerts"> Alerts only</label>
+      <label class="chk"><input type="checkbox" id="chk-filtered"> Include filtered</label>
+      <label class="chk"><input type="checkbox" id="chk-gz"> Search .gz archives</label>
+      <label class="chk" style="margin-left:auto"><input type="checkbox" id="chk-auto" checked> Auto 5s</label>
+    </div>
+  </section>
+
+  <div class="top-chips" id="top-chips"></div>
+  <div class="list" id="list"><div class="empty">Loading transcripts…</div></div>
+</div>
+
+<script>
+(function () {
+  const els = {
+    model: document.getElementById("model-line"),
+    stTotal: document.getElementById("st-total"),
+    stMatch: document.getElementById("st-match"),
+    stP50: document.getElementById("st-p50"),
+    stAlerts: document.getElementById("st-alerts"),
+    stRw: document.getElementById("st-rw"),
+    q: document.getElementById("q"),
+    limit: document.getElementById("limit"),
+    chkMatched: document.getElementById("chk-matched"),
+    chkAlerts: document.getElementById("chk-alerts"),
+    chkFiltered: document.getElementById("chk-filtered"),
+    chkGz: document.getElementById("chk-gz"),
+    chkAuto: document.getElementById("chk-auto"),
+    btnRefresh: document.getElementById("btn-refresh"),
+    topChips: document.getElementById("top-chips"),
+    list: document.getElementById("list"),
+    pills: Array.from(document.querySelectorAll("[data-label]")),
+  };
+  let activeLabel = "";
+  let debounce = null;
+
+  function appendHighlighted(parent, text, phrase, q) {
+    const target = phrase || q || "";
+    if (!target) { parent.appendChild(document.createTextNode(text)); return; }
+    const idx = text.toLowerCase().indexOf(target.toLowerCase());
+    if (idx < 0) { parent.appendChild(document.createTextNode(text)); return; }
+    parent.appendChild(document.createTextNode(text.slice(0, idx)));
+    const m = document.createElement("mark");
+    m.textContent = text.slice(idx, idx + target.length);
+    parent.appendChild(m);
+    parent.appendChild(document.createTextNode(text.slice(idx + target.length)));
+  }
+
+  function feedClass(lbl) {
+    return (lbl || "").toLowerCase().replace(/\s+/g, "-");
+  }
+
+  function fmtTime(ts) {
+    const d = new Date((ts || 0) * 1000);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  }
+
+  async function load() {
+    const params = new URLSearchParams();
+    params.set("limit", els.limit.value);
+    if (els.q.value.trim()) params.set("q", els.q.value.trim());
+    if (activeLabel) params.set("label", activeLabel);
+    if (els.chkMatched.checked) params.set("matched", "1");
+    if (els.chkAlerts.checked) params.set("alerts", "1");
+    if (els.chkFiltered.checked) params.set("include_filtered", "1");
+    if (els.chkGz.checked) params.set("include_gz", "1");
+    try {
+      const [hResp, tResp] = await Promise.all([
+        fetch("/health", { cache: "no-store" }),
+        fetch(`/transcripts?${params.toString()}`, { cache: "no-store" }),
+      ]);
+      if (hResp.ok) {
+        const h = await hResp.json();
+        els.model.textContent = `Model: ${h.model} · Fallback: ${h.fallback_model || h.model} · GPU clips: ${(h.tap && h.tap.remote_count) || 0}`;
+      }
+      if (!tResp.ok) return;
+      const data = await tResp.json();
+      const s = data.stats || {};
+      els.stTotal.textContent = `${data.count} / ${data.total_scanned || data.count}`;
+      els.stMatch.textContent = s.match_pct != null ? `${s.match_pct}%` : "—";
+      els.stP50.textContent = s.p50_ms != null ? `${s.p50_ms} ms` : "—";
+      els.stAlerts.textContent = String(s.alert_count || 0);
+      const rws = (s.top_runways || []).slice(0, 4).map((x) => `${x[0]}(${x[1]})`).join(" ");
+      els.stRw.textContent = rws || "—";
+
+      els.topChips.textContent = "";
+      const topCs = s.top_callsigns || [];
+      if (topCs.length) {
+        const lab = document.createElement("span");
+        lab.className = "chip-label";
+        lab.textContent = "TOP CALLSIGNS:";
+        els.topChips.appendChild(lab);
+        for (const [cs, cnt] of topCs.slice(0, 10)) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "chip";
+          b.textContent = `${cs} (${cnt})`;
+          b.addEventListener("click", () => { els.q.value = cs; load(); });
+          els.topChips.appendChild(b);
+        }
+      }
+
+      const items = (data.items || []).slice().reverse();
+      els.list.textContent = "";
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "No matching transmissions.";
+        els.list.appendChild(empty);
+        return;
+      }
+      const qVal = els.q.value.trim();
+      for (const it of items) {
+        const row = document.createElement("div");
+        row.className = "item" + (it.filtered ? " filtered" : "") + (it.alert ? ` alert-${it.alert}` : "");
+
+        const ts = document.createElement("div");
+        ts.className = "ts";
+        ts.textContent = fmtTime(it.ts);
+        row.appendChild(ts);
+
+        const fd = document.createElement("div");
+        fd.className = `feed ${feedClass(it.label)}`;
+        fd.textContent = it.label || it.view || "ATC";
+        row.appendChild(fd);
+
+        const txt = document.createElement("div");
+        txt.className = "txt";
+        if (it.alert) {
+          const badge = document.createElement("span");
+          badge.className = "alrt" + (it.alert === "emergency" ? " emergency" : "");
+          badge.textContent = it.alert === "emergency" ? "EMERGENCY" : (it.alert === "go_around" ? "GO-AROUND" : "HOLD");
+          badge.style.marginRight = "6px";
+          txt.appendChild(badge);
+        }
+        const body = it.text || (it.filtered ? `[filtered: ${it.filtered}] ${it.raw_text || ""}` : "");
+        appendHighlighted(txt, body, it.matched_phrase, qVal);
+        row.appendChild(txt);
+
+        const right = document.createElement("div");
+        right.className = "right";
+        if (it.matched_callsign) {
+          const cs = document.createElement("span");
+          cs.className = "cs";
+          cs.textContent = `${it.matched_callsign} ${it.confidence || ""}`.trim();
+          cs.addEventListener("click", () => { els.q.value = it.matched_callsign; load(); });
+          right.appendChild(cs);
+        }
+        const meta = document.createElement("span");
+        meta.textContent = `${it.dur_s || 0}s · ${it.elapsed_ms || 0}ms`;
+        right.appendChild(meta);
+        row.appendChild(right);
+
+        els.list.appendChild(row);
+      }
+    } catch (_e) { /* ignore */ }
+  }
+
+  for (const p of els.pills) {
+    p.addEventListener("click", () => {
+      activeLabel = p.dataset.label || "";
+      els.pills.forEach((b) => b.classList.toggle("active", b === p));
+      load();
+    });
+  }
+  els.q.addEventListener("input", () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(load, 180);
+  });
+  for (const el of [els.limit, els.chkMatched, els.chkAlerts, els.chkFiltered, els.chkGz]) {
+    el.addEventListener("change", load);
+  }
+  els.btnRefresh.addEventListener("click", load);
+  load();
+  setInterval(() => { if (els.chkAuto.checked) load(); }, 5000);
+})();
+</script>
+</body>
+</html>

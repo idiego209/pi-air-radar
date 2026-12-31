@@ -21,3 +21,4 @@ services:
       - ./hf-cache:/root/.cache/huggingface
       - ./logs:/app/logs
       - ./app.py:/app/app.py:ro
+      - ./ui.html:/app/ui.html:ro

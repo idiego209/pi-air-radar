@@ -784,6 +784,67 @@ html, body {
   border: 1px solid #34d399;
   color: #a7f3d0;
 }
+.atc-flow-pill {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(34, 211, 238, 0.14);
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  color: #a5f3fc;
+}
+.atc-flow-pill.unusual {
+  background: rgba(250, 204, 21, 0.18);
+  border-color: rgba(250, 204, 21, 0.65);
+  color: #fde68a;
+}
+.atc-alert-pill {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(251, 146, 60, 0.24);
+  border: 1px solid #fb923c;
+  color: #fed7aa;
+  animation: pulse 0.9s ease-in-out infinite;
+}
+.atc-alert-pill.emergency {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+.focus-radio-log {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(56, 189, 248, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 112px;
+  overflow-y: auto;
+}
+.focus-radio-title {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #6ee7b7;
+}
+.focus-radio-item {
+  font-size: 10.5px;
+  line-height: 1.28;
+  color: #cbd5e1;
+}
+.focus-radio-item .r-meta {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: #64748b;
+  margin-right: 5px;
+}
 .atc-audio-ctrls {
   margin-left: auto;
   display: flex;

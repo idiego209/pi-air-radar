@@ -143,6 +143,7 @@
     telSquawk: document.getElementById("tel-squawk"),
     telReg: document.getElementById("tel-reg"),
     focusMeta: document.getElementById("focus-meta"),
+    focusRadioLog: document.getElementById("focus-radio-log"),
     listCount: document.getElementById("list-count"),
     flightList: document.getElementById("flight-list"),
     btnMap: document.getElementById("btn-map"),
@@ -157,6 +158,8 @@
     atcBar: document.getElementById("atc-caption-bar"),
     atcRxDot: document.getElementById("atc-rx-dot"),
     atcFreqLabel: document.getElementById("atc-freq-label"),
+    atcFlowPill: document.getElementById("atc-flow-pill"),
+    atcAlertPill: document.getElementById("atc-alert-pill"),
     atcMatchPill: document.getElementById("atc-match-pill"),
     atcText: document.getElementById("atc-text"),
     btnAtcMute: document.getElementById("btn-atc-mute"),
@@ -1473,9 +1476,11 @@
       if (ac.rssi != null) metaParts.push(`SIG ${ac.rssi.toFixed(1)} dB`);
       metaParts.push(`HEX ${ac.hex.toUpperCase()}`);
       els.focusMeta.textContent = metaParts.join("  ·  ");
+      refreshFocusRadioLog(ac.callsign || "");
     } else {
       els.focusEyebrow.textContent = "NO MATCHING TRAFFIC";
       els.focusCallsign.textContent = "CLEAR SKIES";
+      refreshFocusRadioLog("");
       els.focusSub.textContent = "No aircraft in current filter";
       els.focusRoute.classList.add("hidden");
       els.btnUnpin.classList.add("hidden");
@@ -1825,6 +1830,55 @@
     }
     container.appendChild(document.createTextNode(text));
   }
+  let lastRadioCs = "";
+  let lastRadioFetchMs = 0;
+  async function refreshFocusRadioLog(callsign, force = false) {
+    const box = els.focusRadioLog;
+    if (!box) return;
+    const cs = String(callsign || "").trim().toUpperCase();
+    if (!cs) {
+      lastRadioCs = "";
+      box.classList.add("hidden");
+      box.textContent = "";
+      return;
+    }
+    const now = Date.now();
+    if (!force && cs === lastRadioCs && now - lastRadioFetchMs < 4000) return;
+    lastRadioCs = cs;
+    lastRadioFetchMs = now;
+    try {
+      const resp = await fetch(`/api/atc/history?callsign=${encodeURIComponent(cs)}`, { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (cs !== lastRadioCs) return;
+      const items = (data.items || []).slice(-4).reverse();
+      if (!items.length) {
+        box.classList.add("hidden");
+        box.textContent = "";
+        return;
+      }
+      box.classList.remove("hidden");
+      box.textContent = "";
+      const title = document.createElement("div");
+      title.className = "focus-radio-title";
+      title.textContent = `RADIO LOG (${data.count})`;
+      box.appendChild(title);
+      for (const it of items) {
+        const row = document.createElement("div");
+        row.className = "focus-radio-item";
+        const d = new Date((it.ts || 0) * 1000);
+        const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+        const meta = document.createElement("span");
+        meta.className = "r-meta";
+        const feed = (it.label || "").replace(/^SFO |^HNL /, "");
+        meta.textContent = `${hm} ${feed}`;
+        row.appendChild(meta);
+        appendHighlightedText(row, it.text || "", it.matched_phrase);
+        box.appendChild(row);
+      }
+    } catch (_e) { /* ignore */ }
+  }
+
   function renderAtcBar() {
     const bar = els.atcBar;
     if (!bar) return;
@@ -1833,12 +1887,31 @@
     const enabled = !(state.config && state.config.atc && state.config.atc.enabled === false);
     const caps = ((st && st.captions) || []).slice(-4);
     const latest = caps.length ? caps[caps.length - 1] : null;
-    if (!onRadar || !enabled || (!latest && !(st && st.has_stream))) {
+    const flow = st && st.flow;
+    const alertObj = st && st.alert;
+    if (!onRadar || !enabled || (!latest && !flow && !alertObj && !(st && st.has_stream))) {
       bar.classList.add("hidden");
       return;
     }
     bar.classList.remove("hidden");
     els.atcFreqLabel.textContent = (latest && latest.label) || (st && st.label) || state.activeSlide.toUpperCase();
+    if (els.atcFlowPill) {
+      if (flow && flow.label) {
+        const rws = (flow.runways || []).slice(0, 2).join("/");
+        els.atcFlowPill.textContent = rws ? `${flow.label} · ${rws}` : flow.label;
+        els.atcFlowPill.className = "atc-flow-pill" + (flow.unusual ? " unusual" : "");
+      } else {
+        els.atcFlowPill.className = "atc-flow-pill hidden";
+      }
+    }
+    if (els.atcAlertPill) {
+      if (alertObj && alertObj.badge) {
+        els.atcAlertPill.textContent = alertObj.callsign ? `${alertObj.badge} · ${alertObj.callsign}` : alertObj.badge;
+        els.atcAlertPill.className = "atc-alert-pill" + (alertObj.kind === "emergency" ? " emergency" : "");
+      } else {
+        els.atcAlertPill.className = "atc-alert-pill hidden";
+      }
+    }
     const isTalking = !!state.atcHighlight;
     els.atcRxDot.className = "atc-rx-dot" + (isTalking ? " rx" : (st && st.has_stream ? " live" : ""));
     if (isTalking && state.atcHighlight.callsign) {

@@ -103,6 +103,93 @@ RAW_TAIL_RE = re.compile(r"\b(N\d{1,5}[A-Z]{0,2})\b")
 # Heavy/super suffixes pilots/ATC append after callsigns.
 IGNORED_SUFFIX_WORDS = {"heavy", "super", "tango", "approach", "tower", "ground", "departure", "center"}
 
+RUNWAY_MENTION_RE = re.compile(
+    r"\b(?:runway|rwy|ils|visual)\s+(?:for\s+|to\s+)?(?:the\s+)?(28|10|0?1|19|0?8|26|22|0?4)\s*[- ]?\s*(left|right|l|r)?\b",
+    re.IGNORECASE,
+)
+ALERT_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
+    (
+        "emergency",
+        "EMERGENCY",
+        re.compile(
+            r"\b(mayday|pan[\s-]+pan|declar(?:e|ing)\s+(?:an\s+)?emergency|emergency\s+equipment|"
+            r"fire\s+on\s+board|engine\s+failure|squawk\s+7700|bird\s+strike)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "go_around",
+        "GO-AROUND",
+        re.compile(
+            r"\b(go[\s-]+around|going\s+around|missed\s+approach|execute\s+missed|on\s+the\s+go)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "hold",
+        "HOLDING",
+        re.compile(
+            r"\b(enter\s+holding|holding\s+pattern|expect\s+further\s+clearance)\b",
+            re.IGNORECASE,
+        ),
+    ),
+]
+SFO_RUNWAYS = {"28L", "28R", "28", "10L", "10R", "10", "01L", "01R", "01", "19L", "19R", "19"}
+HNL_RUNWAYS = {"08L", "08R", "08", "26L", "26R", "26", "04L", "04R", "04", "22L", "22R", "22"}
+
+
+def detect_runways(text: str, station_id: str) -> list[str]:
+    """Extract normalized active runway codes (e.g. '28L', '08R') from ATC text."""
+    allowed = HNL_RUNWAYS if station_id == "hnl" else SFO_RUNWAYS
+    out: list[str] = []
+    for m in RUNWAY_MENTION_RE.finditer(text or ""):
+        num = m.group(1).zfill(2)
+        side_raw = (m.group(2) or "").lower()
+        side = "L" if side_raw in {"l", "left"} else ("R" if side_raw in {"r", "right"} else "")
+        code = f"{num}{side}"
+        if code in allowed and code not in out:
+            out.append(code)
+    return out
+
+
+def detect_alert(text: str) -> tuple[str, str, str] | None:
+    """Return (kind, badge_label, matched_phrase) for notable ATC alerts or None."""
+    for kind, badge, rx in ALERT_PATTERNS:
+        m = rx.search(text or "")
+        if m:
+            return (kind, badge, m.group(0))
+    return None
+
+
+def _compute_flow(station_id: str, mentions: list[tuple[float, str]]) -> dict[str, Any] | None:
+    if not mentions:
+        return None
+    counts: collections.Counter[str] = collections.Counter(rw for _, rw in mentions)
+    if station_id == "hnl":
+        trade = sum(v for k, v in counts.items() if k.startswith(("08", "04")))
+        kona = sum(v for k, v in counts.items() if k.startswith(("26", "22")))
+        if trade == 0 and kona == 0:
+            return None
+        label = "KONA WIND" if kona > trade else "TRADEWINDS"
+        unusual = kona > trade
+    else:
+        west = sum(v for k, v in counts.items() if k.startswith(("28", "01")))
+        se = sum(v for k, v in counts.items() if k.startswith(("19", "10")))
+        if west == 0 and se == 0:
+            return None
+        label = "SE FLOW" if se > west else "WEST FLOW"
+        unusual = se > west
+    top_rws = [k for k, _ in counts.most_common(4) if len(k) == 3]
+    if not top_rws:
+        top_rws = [k for k, _ in counts.most_common(2)]
+    return {
+        "label": label,
+        "runways": top_rws,
+        "unusual": unusual,
+        "mentions": sum(counts.values()),
+        "updated_ts": mentions[-1][0],
+    }
+
 
 def is_safe_stream_url(url: str) -> bool:
     """Allow HTTP(S) stream URLs except loopback/link-local metadata targets."""
@@ -403,6 +490,11 @@ class AtcManager:
     """Thread-safe store for ATC captions and active aircraft radio highlights."""
 
     MAX_CAPTIONS_PER_VIEW = 12
+    MAX_HISTORY_PER_CALLSIGN = 20
+    MAX_TRACKED_CALLSIGNS = 200
+    FLOW_WINDOW_SEC = 15 * 60
+    ALERT_DISPLAY_SEC = 25.0
+    ALERT_COOLDOWN_SEC = 180.0
     DEFAULT_HIGHLIGHT_SEC = 10.0
 
     def __init__(self, get_config) -> None:
@@ -412,9 +504,45 @@ class AtcManager:
         self._captions: dict[str, collections.deque[dict[str, Any]]] = collections.defaultdict(
             lambda: collections.deque(maxlen=self.MAX_CAPTIONS_PER_VIEW)
         )
+        self._callsign_history: collections.OrderedDict[str, collections.deque[dict[str, Any]]] = collections.OrderedDict()
+        self._runway_mentions: dict[str, collections.deque[tuple[float, str]]] = collections.defaultdict(
+            lambda: collections.deque(maxlen=120)
+        )
+        self._last_flow_label: dict[str, str] = {}
+        self._active_alert: dict[str, dict[str, Any]] = {}
+        self._alert_cooldowns: dict[tuple[str, str], float] = {}
         self._active_highlight: dict[str, dict[str, Any]] = {}
         self._last_kiosk_view = "radar"
         self._last_kiosk_view_ts = 0.0
+
+    def _fire_ha_webhook(self, url: str, payload: dict[str, Any]) -> None:
+        if not url or not url.startswith(("http://", "https://")):
+            return
+        def _send() -> None:
+            import json as _json
+            import urllib.request as _req
+            try:
+                body = _json.dumps(payload).encode("utf-8")
+                r = _req.Request(
+                    url,
+                    data=body,
+                    headers={"Content-Type": "application/json", "User-Agent": "PiAirRadar/1.0"},
+                    method="POST",
+                )
+                with _req.urlopen(r, timeout=5.0):
+                    pass
+            except Exception:
+                pass
+        threading.Thread(target=_send, daemon=True, name="atc-ha-alert").start()
+
+    def get_callsign_history(self, callsign: str) -> dict[str, Any]:
+        cs = str(callsign or "").strip().upper()
+        if not cs:
+            return {"callsign": "", "count": 0, "items": []}
+        with self._lock:
+            dq = self._callsign_history.get(cs)
+            items = list(dq) if dq else []
+        return {"callsign": cs, "count": len(items), "items": items}
 
     def note_kiosk_view(self, view_id: str) -> None:
         if view_id in {"radar", "sfo_dep", "hnl", "hnl_dep"}:
@@ -461,6 +589,11 @@ class AtcManager:
         streams = atc_cfg.get("streams") or {}
         lbl = label or ((streams.get(view_id) or {}).get("label")) or view_id.upper()
         ttl = float(atc_cfg.get("highlight_sec") or self.DEFAULT_HIGHLIGHT_SEC)
+        station_id = "hnl" if view_id in {"hnl", "hnl_dep"} else "sfo"
+        runways = detect_runways(clean, station_id)
+        alert_hit = detect_alert(clean)
+        ha_webhook = str(atc_cfg.get("ha_webhook_url") or "").strip()
+        notify_payload: dict[str, Any] | None = None
 
         with self._lock:
             entry = {
@@ -473,11 +606,30 @@ class AtcManager:
                 "matched_callsign": match["callsign"] if match else None,
                 "matched_phrase": match["phrase"] if match else None,
                 "confidence": match["confidence"] if match else 0.0,
+                "runways": runways,
+                "alert": alert_hit[0] if alert_hit else None,
                 "simulated": bool(simulated),
             }
             self._next_id += 1
             self._captions[view_id].append(entry)
             if match:
+                cs_key = str(match["callsign"]).upper()
+                dq = self._callsign_history.get(cs_key)
+                if dq is None:
+                    dq = collections.deque(maxlen=self.MAX_HISTORY_PER_CALLSIGN)
+                    self._callsign_history[cs_key] = dq
+                self._callsign_history.move_to_end(cs_key)
+                dq.append({
+                    "id": entry["id"],
+                    "ts": event_ts,
+                    "view": view_id,
+                    "label": lbl,
+                    "text": clean,
+                    "matched_phrase": match["phrase"],
+                    "confidence": match["confidence"],
+                })
+                while len(self._callsign_history) > self.MAX_TRACKED_CALLSIGNS:
+                    self._callsign_history.popitem(last=False)
                 self._active_highlight[view_id] = {
                     "hex": match["hex"],
                     "callsign": match["callsign"],
@@ -485,6 +637,51 @@ class AtcManager:
                     "caption_id": entry["id"],
                     "expires_at": now + ttl,
                 }
+            if runways and not simulated:
+                rm = self._runway_mentions[station_id]
+                for rw in runways:
+                    rm.append((now, rw))
+                recent_rm = [(t, r) for (t, r) in rm if now - t <= self.FLOW_WINDOW_SEC]
+                flow_now = _compute_flow(station_id, recent_rm)
+                if flow_now:
+                    prev_lbl = self._last_flow_label.get(station_id)
+                    self._last_flow_label[station_id] = flow_now["label"]
+                    if prev_lbl and prev_lbl != flow_now["label"] and ha_webhook:
+                        notify_payload = {
+                            "kind": "flow_change",
+                            "station": station_id.upper(),
+                            "title": f"{station_id.upper()} flow switched to {flow_now['label']}",
+                            "message": f"Runways: {'/'.join(flow_now['runways'])} (was {prev_lbl})",
+                            "callsign": "",
+                            "text": clean,
+                            "label": lbl,
+                        }
+            if alert_hit:
+                kind, badge, phrase = alert_hit
+                self._active_alert[view_id] = {
+                    "kind": kind,
+                    "badge": badge,
+                    "phrase": phrase,
+                    "callsign": match["callsign"] if match else None,
+                    "label": lbl,
+                    "text": clean,
+                    "expires_at": now + self.ALERT_DISPLAY_SEC,
+                }
+                cd_key = (station_id, kind)
+                if not simulated and ha_webhook and (now - self._alert_cooldowns.get(cd_key, 0.0) >= self.ALERT_COOLDOWN_SEC):
+                    self._alert_cooldowns[cd_key] = now
+                    cs_txt = f" ({match['callsign']})" if match else ""
+                    notify_payload = {
+                        "kind": kind,
+                        "station": station_id.upper(),
+                        "title": f"ATC {badge} · {lbl}{cs_txt}",
+                        "message": clean,
+                        "callsign": match["callsign"] if match else "",
+                        "text": clean,
+                        "label": lbl,
+                    }
+        if notify_payload and ha_webhook:
+            self._fire_ha_webhook(ha_webhook, notify_payload)
         return entry
 
     def trigger_test_caption(self, view_id: str, station_id: str, aircraft_list: list[dict[str, Any]]) -> dict[str, Any]:
@@ -532,6 +729,7 @@ class AtcManager:
         streams = atc_cfg.get("streams") or {}
         st_info = streams.get(view_id) or {}
         stream_url = str(st_info.get("url") or "").strip()
+        station_id = "hnl" if view_id in {"hnl", "hnl_dep"} else "sfo"
         with self._lock:
             caps = list(self._captions.get(view_id) or [])
             hl = self._active_highlight.get(view_id)
@@ -540,6 +738,14 @@ class AtcManager:
                 hl = None
             elif hl:
                 hl = {**hl, "remaining_sec": round(max(0.0, hl["expires_at"] - now), 1)}
+            alert = self._active_alert.get(view_id)
+            if alert and alert["expires_at"] <= now:
+                self._active_alert.pop(view_id, None)
+                alert = None
+            elif alert:
+                alert = {**alert, "remaining_sec": round(max(0.0, alert["expires_at"] - now), 1)}
+            recent_rm = [(t, r) for (t, r) in self._runway_mentions.get(station_id, ()) if now - t <= self.FLOW_WINDOW_SEC]
+            flow = _compute_flow(station_id, recent_rm)
         # Return only recent captions within 120s (max 4).
         recent = [c for c in caps if now - c["ts"] <= 120][-4:]
         return {
@@ -550,4 +756,6 @@ class AtcManager:
             "stt_url": str(atc_cfg.get("stt_url") or ""),
             "captions": recent,
             "highlight": hl,
+            "flow": flow,
+            "alert": alert,
         }

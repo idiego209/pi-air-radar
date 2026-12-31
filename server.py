@@ -259,6 +259,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "atc": {
         "enabled": True,
         "stt_url": "http://192.168.1.111:8090",
+        "ha_webhook_url": "http://192.168.1.111:8123/api/webhook/pi_air_radar_atc_alert",
         "tap_target": "auto",
         "highlight_sec": 10,
         "default_muted": True,
@@ -547,6 +548,11 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
             if s_url and not s_url.startswith(("http://", "https://")):
                 raise ValueError("ATC STT URL must start with http:// or https://")
             atc["stt_url"] = s_url[:160]
+        if "ha_webhook_url" in a_raw:
+            w_url = str(a_raw["ha_webhook_url"] or "").strip()
+            if w_url and not w_url.startswith(("http://", "https://")):
+                raise ValueError("HA webhook URL must start with http:// or https://")
+            atc["ha_webhook_url"] = w_url[:240]
         if "tap_target" in a_raw and str(a_raw["tap_target"]) in {"auto", "radar", "sfo_dep", "hnl", "hnl_dep"}:
             atc["tap_target"] = str(a_raw["tap_target"])
         if "highlight_sec" in a_raw:
@@ -1457,7 +1463,7 @@ def make_handler(engine: RadarEngine):
 
         def log_message(self, format: str, *args: Any) -> None:
             # Keep logs concise on Raspberry Pi journald.
-            if args and str(args[0]).startswith(("GET /api/state", "GET /api/tile", "GET /api/rain", "GET /api/health", "GET /api/weather", "GET /api/space", "GET /api/network", "GET /api/nest/status", "GET /api/ring/status", "GET /api/atc/status", "GET /api/atc/prompt", "GET /api/atc/tap-target")):
+            if args and str(args[0]).startswith(("GET /api/state", "GET /api/tile", "GET /api/rain", "GET /api/health", "GET /api/weather", "GET /api/space", "GET /api/network", "GET /api/nest/status", "GET /api/ring/status", "GET /api/atc/status", "GET /api/atc/history", "GET /api/atc/prompt", "GET /api/atc/tap-target", "GET /api/airlabs/status")):
                 return
             sys.stderr.write("%s - %s\n" % (self.address_string(), format % args))
 
@@ -1560,6 +1566,11 @@ def make_handler(engine: RadarEngine):
                 if self.client_address[0] in {"127.0.0.1", "::1"}:
                     engine.atc.note_kiosk_view(view_id)
                 self._send_json(200, engine.atc.get_status(view_id))
+                return
+            if path == "/api/atc/history":
+                qs = urllib.parse.parse_qs(parsed.query)
+                cs = (qs.get("callsign") or [""])[0]
+                self._send_json(200, engine.atc.get_callsign_history(cs))
                 return
             if path == "/api/atc/tap-target":
                 if not _is_lan_client(self.client_address[0]):

@@ -151,22 +151,145 @@ def _append_transcript_log(entry: dict[str, Any]) -> None:
 
 
 def _read_recent_logs(limit: int) -> list[dict[str, Any]]:
-    if not TRANSCRIPT_LOG or not os.path.exists(TRANSCRIPT_LOG):
+    return _query_logs(limit=limit, include_filtered=True)["items"]
+
+
+UI_ALERT_PATTERNS = [
+    ("emergency", re.compile(r"\b(mayday|pan[\s-]+pan|declar(?:e|ing)\s+(?:an\s+)?emergency|emergency\s+equipment|fire\s+on\s+board|engine\s+failure|squawk\s+7700|bird\s+strike)\b", re.IGNORECASE)),
+    ("go_around", re.compile(r"\b(go[\s-]+around|going\s+around|missed\s+approach|execute\s+missed|on\s+the\s+go)\b", re.IGNORECASE)),
+    ("hold", re.compile(r"\b(enter\s+holding|holding\s+pattern|expect\s+further\s+clearance)\b", re.IGNORECASE)),
+]
+UI_RUNWAY_RE = re.compile(r"\b(?:runway|rwy|ils|visual)\s+(?:for\s+|to\s+)?(?:the\s+)?(28|10|0?1|19|0?8|26|22|0?4)\s*[- ]?\s*(left|right|l|r)?\b", re.IGNORECASE)
+UI_HTML_PATH = os.environ.get("UI_HTML_PATH", "/app/ui.html")
+
+
+def _detect_ui_alert(text: str) -> str:
+    for kind, rx in UI_ALERT_PATTERNS:
+        if rx.search(text or ""):
+            return kind
+    return ""
+
+
+def _iter_log_lines(include_gz: bool = False) -> list[str]:
+    if not TRANSCRIPT_LOG:
         return []
+    files: list[str] = []
+    if include_gz:
+        parent = os.path.dirname(TRANSCRIPT_LOG) or "."
+        base = os.path.basename(TRANSCRIPT_LOG)
+        for i in range(LOG_MAX_BACKUPS, 0, -1):
+            gzp = os.path.join(parent, f"{base}.{i}.gz")
+            if os.path.exists(gzp):
+                files.append(gzp)
+    if os.path.exists(TRANSCRIPT_LOG):
+        files.append(TRANSCRIPT_LOG)
+    lines: list[str] = []
+    with log_lock:
+        for p in files:
+            try:
+                if p.endswith(".gz"):
+                    with gzip.open(p, "rt", encoding="utf-8", errors="ignore") as fh:
+                        lines.extend(fh.readlines())
+                else:
+                    with open(p, "r", encoding="utf-8", errors="ignore") as fh:
+                        lines.extend(fh.readlines())
+            except OSError:
+                continue
+    return lines
+
+
+def _query_logs(
+    limit: int = 250,
+    q: str = "",
+    label: str = "",
+    matched_only: bool = False,
+    alerts_only: bool = False,
+    include_filtered: bool = False,
+    include_gz: bool = False,
+) -> dict[str, Any]:
+    import collections as _col
     limit = max(1, min(limit, 500))
-    try:
-        with log_lock:
-            with open(TRANSCRIPT_LOG, "r", encoding="utf-8") as fh:
-                lines = fh.readlines()[-limit:]
-    except OSError:
-        return []
-    out: list[dict[str, Any]] = []
+    ql = q.strip().lower()
+    lbl_filter = label.strip().upper()
+    lines = _iter_log_lines(include_gz=include_gz)
+    # Scan up to 10,000 most recent lines when browsing archives.
+    if not include_gz:
+        lines = lines[-4000:]
+    else:
+        lines = lines[-20000:]
+    total_scanned = 0
+    filtered_rows: list[dict[str, Any]] = []
+    cs_counts: _col.Counter[str] = _col.Counter()
+    rw_counts: _col.Counter[str] = _col.Counter()
+    latencies: list[int] = []
+    ok_count = 0
+    matched_count = 0
+    alert_count = 0
+
     for ln in lines:
+        if not ln.strip():
+            continue
         try:
-            out.append(json.loads(ln))
+            row = json.loads(ln)
         except json.JSONDecodeError:
             continue
-    return out
+        total_scanned += 1
+        is_flt = bool(row.get("filtered"))
+        if is_flt and not include_filtered:
+            continue
+        if lbl_filter and str(row.get("label") or "").upper() != lbl_filter:
+            continue
+        txt = str(row.get("text") or "")
+        alert = _detect_ui_alert(txt) if txt else ""
+        if alert:
+            row["alert"] = alert
+        if matched_only and not row.get("matched_callsign"):
+            continue
+        if alerts_only and not alert:
+            continue
+        if ql:
+            hay = " ".join([
+                txt,
+                str(row.get("raw_text") or ""),
+                str(row.get("matched_callsign") or ""),
+                str(row.get("matched_phrase") or ""),
+                str(row.get("label") or ""),
+            ]).lower()
+            if ql not in hay:
+                continue
+        if not is_flt:
+            ok_count += 1
+            if row.get("elapsed_ms") is not None:
+                latencies.append(int(row["elapsed_ms"]))
+            if row.get("matched_callsign"):
+                matched_count += 1
+                cs_counts[str(row["matched_callsign"])] += 1
+            if alert:
+                alert_count += 1
+            for m in UI_RUNWAY_RE.finditer(txt):
+                num = m.group(1).zfill(2)
+                side_raw = (m.group(2) or "").lower()
+                side = "L" if side_raw in {"l", "left"} else ("R" if side_raw in {"r", "right"} else "")
+                rw_counts[f"{num}{side}"] += 1
+        filtered_rows.append(row)
+
+    latencies.sort()
+    stats = {
+        "ok_count": ok_count,
+        "matched_count": matched_count,
+        "match_pct": round(100.0 * matched_count / ok_count, 1) if ok_count else None,
+        "p50_ms": latencies[len(latencies) // 2] if latencies else None,
+        "alert_count": alert_count,
+        "top_callsigns": cs_counts.most_common(10),
+        "top_runways": rw_counts.most_common(6),
+    }
+    return {
+        "count": len(filtered_rows),
+        "total_scanned": total_scanned,
+        "model": tap_stats.get("last_model") or MODEL_NAME,
+        "stats": stats,
+        "items": filtered_rows[-limit:],
+    }
 
 
 def _prepare_audio(audio_f32: np.ndarray) -> np.ndarray:
@@ -439,14 +562,40 @@ class HealthHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if parsed.path in {"/", "/ui"}:
+            try:
+                with open(UI_HTML_PATH, "rb") as fh:
+                    body = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:
+                self._send_json(404, {"error": "ui.html missing"})
+            return
         if parsed.path == "/transcripts":
             qs = urllib.parse.parse_qs(parsed.query)
             try:
-                limit = int((qs.get("limit") or ["50"])[0])
+                limit = int((qs.get("limit") or ["250"])[0])
             except ValueError:
-                limit = 50
-            items = _read_recent_logs(limit)
-            self._send_json(200, {"count": len(items), "model": MODEL_NAME, "items": items})
+                limit = 250
+            res = _query_logs(
+                limit=limit,
+                q=(qs.get("q") or [""])[0],
+                label=(qs.get("label") or [""])[0],
+                matched_only=(qs.get("matched") or ["0"])[0] == "1",
+                alerts_only=(qs.get("alerts") or ["0"])[0] == "1",
+                include_filtered=(qs.get("include_filtered") or ["0"])[0] == "1",
+                include_gz=(qs.get("include_gz") or ["0"])[0] == "1",
+            )
+            self._send_json(200, res)
             return
         if parsed.path != "/health":
             self._send_json(404, {"error": "not found"})
