@@ -6,23 +6,29 @@ export DISPLAY="${DISPLAY:-:99}"
 export XDG_RUNTIME_DIR="/tmp/xdg-atc"
 export PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native"
 
-SCREEN_W="${SCREEN_WIDTH:-1440}"
-SCREEN_H="${SCREEN_HEIGHT:-800}"
+SCREEN_W="${SCREEN_WIDTH:-1600}"
+SCREEN_H="${SCREEN_HEIGHT:-900}"
 HALF_W=$((SCREEN_W / 2))
+HALF_H=$((SCREEN_H / 2))
 
-mkdir -p "${XDG_RUNTIME_DIR}/pulse" "${HOME}/profiles/twr" "${HOME}/profiles/app" "${HOME}/.config/pulse"
+mkdir -p "${XDG_RUNTIME_DIR}/pulse" \
+  "${HOME}/profiles/twr" "${HOME}/profiles/app" \
+  "${HOME}/profiles/hnl_twr" "${HOME}/profiles/hnl_app" \
+  "${HOME}/.config/pulse"
 chmod 700 "${XDG_RUNTIME_DIR}"
-# Clear stale Firefox lock files after container restarts.
-rm -f "${HOME}/profiles/twr/lock" "${HOME}/profiles/twr/.parentlock"
-rm -f "${HOME}/profiles/app/lock" "${HOME}/profiles/app/.parentlock"
+for p in twr app hnl_twr hnl_app; do
+  rm -f "${HOME}/profiles/${p}/lock" "${HOME}/profiles/${p}/.parentlock"
+done
 rm -f "/tmp/.X99-lock" "/tmp/.X11-unix/X99"
 
-# Minimal PulseAudio config with NO module-suspend-on-idle so monitor streams stay live.
+# Minimal PulseAudio config with NO module-suspend-on-idle so all 4 monitors stay live.
 cat > "${HOME}/.config/pulse/default.pa" <<'EOF'
 load-module module-native-protocol-unix
 load-module module-null-sink sink_name=atc_default sink_properties=device.description=Default_Mute
 load-module module-null-sink sink_name=atc_sfo_twr sink_properties=device.description=SFO_Tower
 load-module module-null-sink sink_name=atc_sfo_app sink_properties=device.description=SFO_Approach
+load-module module-null-sink sink_name=atc_hnl_twr sink_properties=device.description=HNL_Tower
+load-module module-null-sink sink_name=atc_hnl_app sink_properties=device.description=HNL_Approach
 set-default-sink atc_default
 EOF
 
@@ -41,11 +47,16 @@ user_pref("dom.webnotifications.enabled", false);
 user_pref("app.update.enabled", false);
 user_pref("media.autoplay.default", 0);
 user_pref("media.autoplay.blocking_policy", 0);
+user_pref("dom.ipc.processCount", 1);
+user_pref("toolkit.cosmeticAnimations.enabled", false);
+user_pref("general.smoothScroll", false);
+user_pref("network.prefetch-next", false);
 EOF
 }
 
-write_user_js "${HOME}/profiles/twr"
-write_user_js "${HOME}/profiles/app"
+for p in twr app hnl_twr hnl_app; do
+  write_user_js "${HOME}/profiles/${p}"
+done
 
 pids=()
 cleanup() {
@@ -56,7 +67,7 @@ cleanup() {
 }
 trap cleanup SIGTERM SIGINT
 
-# 1. Isolated PulseAudio server with 2 virtual null sinks.
+# 1. Isolated PulseAudio server with 4 virtual feed sinks + 1 muted default sink.
 pulseaudio -n --daemonize=no --exit-idle-time=-1 --disallow-exit --use-pid-file=no \
   --file="${HOME}/.config/pulse/default.pa" --log-level=error &
 pids+=($!)
@@ -86,34 +97,46 @@ websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 >/dev/null 2>&1 &
 pids+=($!)
 echo "[init] noVNC listening on :6080 (display ${SCREEN_W}x${SCREEN_H})"
 
-# 4. Launch two isolated Firefox ESR windows side-by-side (one sink per feed).
-PULSE_SINK=atc_sfo_twr firefox-esr --no-remote --profile "${HOME}/profiles/twr" \
-  --name atc-twr --class atc-twr --width "${HALF_W}" --height "${SCREEN_H}" \
-  --new-window "${TWR_URL}" &
-pids+=($!)
+# 4. Launch 4 isolated Firefox ESR windows in a 2x2 grid (one sink per feed).
+launch_ff() {
+  local sink="$1" profile="$2" cls="$3" url="$4"
+  if [ -z "${url}" ]; then return; fi
+  PULSE_SINK="${sink}" firefox-esr --no-remote --profile "${HOME}/profiles/${profile}" \
+    --name "${cls}" --class "${cls}" --width "${HALF_W}" --height "${HALF_H}" \
+    --new-window "${url}" &
+  pids+=($!)
+}
 
-PULSE_SINK=atc_sfo_app firefox-esr --no-remote --profile "${HOME}/profiles/app" \
-  --name atc-app --class atc-app --width "${HALF_W}" --height "${SCREEN_H}" \
-  --new-window "${APP_URL}" &
-pids+=($!)
+launch_ff atc_sfo_twr twr     atc-twr     "${TWR_URL:-}"
+launch_ff atc_sfo_app app     atc-app     "${APP_URL:-}"
+launch_ff atc_hnl_twr hnl_twr atc-hnl-twr "${HNL_TWR_URL:-}"
+launch_ff atc_hnl_app hnl_app atc-hnl-app "${HNL_APP_URL:-}"
 
-# Nudge window placement via wmctrl after startup in case WM mapped them overlapping.
+# Ensure clean 2x2 tiling via wmctrl after windows map.
 (
-  for _ in $(seq 1 20); do
-    twr_win="$(wmctrl -lx 2>/dev/null | awk 'tolower($3) ~ /atc-twr/ {print $1; exit}')"
-    app_win="$(wmctrl -lx 2>/dev/null | awk 'tolower($3) ~ /atc-app/ {print $1; exit}')"
-    if [ -n "${twr_win}" ] && [ -n "${app_win}" ]; then
-      wmctrl -i -r "${twr_win}" -b remove,maximized_vert,maximized_horz || true
-      wmctrl -i -r "${twr_win}" -e "0,0,0,${HALF_W},${SCREEN_H}" || true
-      wmctrl -i -r "${app_win}" -b remove,maximized_vert,maximized_horz || true
-      wmctrl -i -r "${app_win}" -e "0,${HALF_W},0,${HALF_W},${SCREEN_H}" || true
-      break
+  place() {
+    local cls="$1" x="$2" y="$3"
+    local wid
+    wid="$(wmctrl -lx 2>/dev/null | awk -v c="$cls" 'tolower($3) ~ c {print $1; exit}')"
+    if [ -n "${wid}" ]; then
+      wmctrl -i -r "${wid}" -b remove,maximized_vert,maximized_horz || true
+      wmctrl -i -r "${wid}" -e "0,${x},${y},${HALF_W},${HALF_H}" || true
+      return 0
     fi
+    return 1
+  }
+  for _ in $(seq 1 25); do
+    ok=1
+    place "atc-twr"     0         0         || ok=0
+    place "atc-app"     "${HALF_W}" 0       || ok=0
+    [ -z "${HNL_TWR_URL:-}" ] || place "atc-hnl-twr" 0 "${HALF_H}" || ok=0
+    [ -z "${HNL_APP_URL:-}" ] || place "atc-hnl-app" "${HALF_W}" "${HALF_H}" || ok=0
+    if [ "$ok" -eq 1 ]; then break; fi
     sleep 1
   done
 ) &
 
-# 5. Start one isolated audio tap per sink -> atc-whisper.
+# 5. Start one isolated audio tap per sink -> atc-whisper (proxies to GamingPC GPU).
 TAP_SINK=atc_sfo_twr TAP_VIEW="${TWR_VIEW:-sfo_dep}" TAP_STATION="${TWR_STATION:-sfo}" \
   TAP_LABEL="${TWR_LABEL:-SFO TWR}" python3 /app/tap.py &
 pids+=($!)
@@ -121,5 +144,17 @@ pids+=($!)
 TAP_SINK=atc_sfo_app TAP_VIEW="${APP_VIEW:-radar}" TAP_STATION="${APP_STATION:-sfo}" \
   TAP_LABEL="${APP_LABEL:-SFO APP}" python3 /app/tap.py &
 pids+=($!)
+
+if [ -n "${HNL_TWR_URL:-}" ]; then
+  TAP_SINK=atc_hnl_twr TAP_VIEW="${HNL_TWR_VIEW:-hnl_dep}" TAP_STATION="${HNL_TWR_STATION:-hnl}" \
+    TAP_LABEL="${HNL_TWR_LABEL:-HNL TWR}" python3 /app/tap.py &
+  pids+=($!)
+fi
+
+if [ -n "${HNL_APP_URL:-}" ]; then
+  TAP_SINK=atc_hnl_app TAP_VIEW="${HNL_APP_VIEW:-hnl}" TAP_STATION="${HNL_APP_STATION:-hnl}" \
+    TAP_LABEL="${HNL_APP_LABEL:-HNL APP}" python3 /app/tap.py &
+  pids+=($!)
+fi
 
 wait -n "${pids[@]}"

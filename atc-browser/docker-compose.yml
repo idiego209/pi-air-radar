@@ -8,11 +8,11 @@ services:
       - "6080:6080"
     environment:
       - DISPLAY=:99
-      - SCREEN_WIDTH=1440
-      - SCREEN_HEIGHT=800
+      - SCREEN_WIDTH=1600
+      - SCREEN_HEIGHT=900
       - STT_URL=http://atc-whisper:8090
       - RADAR_URL=http://192.168.1.79:8080
-      - ATC_GATE_ACTIVE=1
+      - ATC_GATE_ACTIVE=0
       - ATC_VAD_RMS=0.06
       - TWR_URL=https://www.liveatc.net/hlisten.php?mount=ksfo_twr&icao=ksfo
       - TWR_VIEW=sfo_dep
@@ -22,9 +22,19 @@ services:
       - APP_VIEW=radar
       - APP_STATION=sfo
       - APP_LABEL=SFO APP
+      - HNL_TWR_URL=https://www.liveatc.net/hlisten.php?mount=phnl1_twr&icao=phnl
+      - HNL_TWR_VIEW=hnl_dep
+      - HNL_TWR_STATION=hnl
+      - HNL_TWR_LABEL=HNL TWR
+      - HNL_APP_URL=https://www.liveatc.net/hlisten.php?mount=phnl1_app_w&icao=phnl
+      - HNL_APP_VIEW=hnl
+      - HNL_APP_STATION=hnl
+      - HNL_APP_LABEL=HNL APP
     volumes:
       - ./profiles:/home/atc/profiles
       - ./tap.py:/app/tap.py:ro
+      - ./entrypoint.sh:/app/entrypoint.sh:ro
+      - ./openbox-rc.xml:/home/atc/.config/openbox/rc.xml:ro
     networks:
       - atc-whisper_default
 

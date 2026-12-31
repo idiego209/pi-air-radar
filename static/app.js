@@ -199,6 +199,12 @@
     inputUnifiKey: document.getElementById("input-unifi-key"),
     unifiKeyHint: document.getElementById("unifi-key-hint"),
     chkUnifiSsl: document.getElementById("chk-unifi-ssl"),
+    chkAirlabsEnabled: document.getElementById("chk-airlabs-enabled"),
+    inputAirlabsKey: document.getElementById("input-airlabs-key"),
+    airlabsKeyHint: document.getElementById("airlabs-key-hint"),
+    chkAirlabsHnl: document.getElementById("chk-airlabs-hnl"),
+    btnAirlabsSync: document.getElementById("btn-airlabs-sync"),
+    airlabsStatusLine: document.getElementById("airlabs-status-line"),
     settingsError: document.getElementById("settings-error"),
     settingsHost: document.getElementById("settings-host"),
     btnCloseSettings: document.getElementById("btn-close-settings"),
@@ -1709,6 +1715,16 @@
       if (lblEl) lblEl.value = info.label || "";
       if (urlEl) urlEl.value = info.url || "";
     }
+    const al = cfg.airlabs || {};
+    if (els.chkAirlabsEnabled) els.chkAirlabsEnabled.checked = !!al.enabled;
+    if (els.inputAirlabsKey) els.inputAirlabsKey.value = "";
+    if (els.airlabsKeyHint) {
+      els.airlabsKeyHint.textContent = al.has_api_key ? "(key saved)" : "(not set)";
+      els.airlabsKeyHint.style.color = al.has_api_key ? "#34d399" : "#94a3b8";
+    }
+    if (els.chkAirlabsHnl) els.chkAirlabsHnl.checked = !!al.include_hnl;
+    pollAirLabsStatus();
+
     pollAtcSttHealth();
 
     setActiveSettingsTab("radar");
@@ -1883,6 +1899,50 @@
       if (prevHl !== nextHl) renderUI();
     } catch (_e) { /* ignore transient error */ }
   }
+  async function pollAirLabsStatus() {
+    if (!els.airlabsStatusLine) return;
+    try {
+      const resp = await fetch("/api/airlabs/status", { cache: "no-store" });
+      if (!resp.ok) return;
+      const s = await resp.json();
+      if (s.last_error) {
+        els.airlabsStatusLine.textContent = `${s.last_error}`;
+        els.airlabsStatusLine.style.color = "#f87171";
+      } else {
+        els.airlabsStatusLine.textContent = `Today ${s.day_used}/${s.day_limit} · Month ${s.month_used}/${s.month_limit} · Cached today: ${s.cached_today}`;
+        els.airlabsStatusLine.style.color = s.configured && s.enabled ? "#34d399" : "";
+      }
+    } catch (_e) { /* ignore */ }
+  }
+  if (els.btnAirlabsSync) {
+    els.btnAirlabsSync.addEventListener("click", async () => {
+      els.btnAirlabsSync.disabled = true;
+      els.airlabsStatusLine.textContent = "Syncing KSFO board (2 calls)…";
+      try {
+        const resp = await fetch("/api/airlabs/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ icao: "KSFO" }),
+        });
+        const data = await resp.json();
+        if (data.ok) {
+          els.airlabsStatusLine.textContent = `Synced ${data.stored} KSFO routes (${data.calls} calls).`;
+          els.airlabsStatusLine.style.color = "#34d399";
+          await pollAirLabsStatus();
+          fetchState();
+        } else {
+          els.airlabsStatusLine.textContent = data.error || "Sync failed (save API key & enable first).";
+          els.airlabsStatusLine.style.color = "#f87171";
+        }
+      } catch (_e) {
+        els.airlabsStatusLine.textContent = "Sync failed.";
+        els.airlabsStatusLine.style.color = "#f87171";
+      } finally {
+        els.btnAirlabsSync.disabled = false;
+      }
+    });
+  }
+
   async function pollAtcSttHealth() {
     if (!els.atcSttStatus) return;
     try {
@@ -2014,6 +2074,11 @@
         site: els.inputUnifiSite.value.trim() || "default",
         api_key: els.inputUnifiKey.value.trim(),
         verify_ssl: els.chkUnifiSsl.checked,
+      },
+      airlabs: {
+        enabled: !!(els.chkAirlabsEnabled && els.chkAirlabsEnabled.checked),
+        api_key: els.inputAirlabsKey ? els.inputAirlabsKey.value.trim() : "",
+        include_hnl: !!(els.chkAirlabsHnl && els.chkAirlabsHnl.checked),
       },
       atc: {
         enabled: els.chkAtcEnabled.checked,

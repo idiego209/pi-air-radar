@@ -7,8 +7,17 @@ services:
       - "8090:8090"
     environment:
       - WHISPER_MODEL=base.en
+      - WHISPER_BEAM_SIZE=1
+      - WHISPER_TEMPERATURE=0.0
+      - WHISPER_VAD_FILTER=1
       - WHISPER_THREADS=4
+      - REMOTE_STT_URL=http://192.168.1.230:8091
       - RADAR_URL=http://192.168.1.79:8080
       - VAD_RMS_THRESHOLD=0.018
+      - TRANSCRIPT_LOG=/app/logs/transcripts.jsonl
+      - LOG_MAX_BYTES=52428800
+      - LOG_MAX_BACKUPS=100
     volumes:
       - ./hf-cache:/root/.cache/huggingface
+      - ./logs:/app/logs
+      - ./app.py:/app/app.py:ro

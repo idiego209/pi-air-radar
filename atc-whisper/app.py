@@ -7,10 +7,14 @@ from /api/atc/prompt, and POSTs transcripts to /api/atc/caption.
 
 from __future__ import annotations
 
+import base64
+import gzip
 import io
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -32,9 +36,21 @@ SILENCE_HANG_SEC = 0.7
 RMS_THRESHOLD = float(os.environ.get("VAD_RMS_THRESHOLD", "0.018"))
 
 RADAR_URL = os.environ.get("RADAR_URL", "http://192.168.1.79:8080").rstrip("/")
+REMOTE_STT_URL = os.environ.get("REMOTE_STT_URL", "").rstrip("/")
 MODEL_NAME = os.environ.get("WHISPER_MODEL", "base.en")
+BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "1"))
 CPU_THREADS = int(os.environ.get("WHISPER_THREADS", "4"))
 PORT = int(os.environ.get("PORT", "8090"))
+TRANSCRIPT_LOG = os.environ.get("TRANSCRIPT_LOG", "/app/logs/transcripts.jsonl")
+LOG_MAX_BYTES = int(os.environ.get("LOG_MAX_BYTES", str(50 * 1024 * 1024)))
+LOG_MAX_BACKUPS = int(os.environ.get("LOG_MAX_BACKUPS", "100"))
+VAD_FILTER = os.environ.get("WHISPER_VAD_FILTER", "1").strip().lower() not in {"0", "false", "no", "off"}
+_TEMP_RAW = os.environ.get("WHISPER_TEMPERATURE", "0.0").strip()
+TEMPERATURES: float | list[float] = (
+    [float(x) for x in _TEMP_RAW.split(",") if x.strip()]
+    if "," in _TEMP_RAW
+    else float(_TEMP_RAW or "0.0")
+)
 
 VIEW_TO_STATION = {
     "radar": "sfo",
@@ -44,25 +60,129 @@ VIEW_TO_STATION = {
 }
 
 model_lock = threading.Lock()
+log_lock = threading.Lock()
+remote_lock = threading.Lock()
+remote_down_until = 0.0
+remote_last_model = ""
 model: WhisperModel | None = None
 status_lock = threading.Lock()
 worker_status: dict[str, dict[str, Any]] = {}
-tap_stats: dict[str, Any] = {"transcribe_count": 0, "last_text": "", "last_ts": None, "last_view": None, "last_ms": None}
+tap_stats: dict[str, Any] = {"transcribe_count": 0, "filtered_count": 0, "remote_count": 0, "local_count": 0, "last_model": None, "last_text": "", "last_ts": None, "last_view": None, "last_ms": None}
 
 HALLUCINATION_RE = re.compile(
     r"^(thank you(\s+for\s+watching)?|thanks for watching|you|bye|goodbye|okay|ok|uh+|um+|hmm+|\.+|\[.*\]|\(.*\)|music|subtitles by.*)$",
     re.IGNORECASE,
 )
+WORD_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def _clean_transcript_with_reason(text: str) -> tuple[str, str]:
+    t = " ".join(str(text or "").strip().split())
+    if len(t) < 4:
+        return "", "too_short"
+    bare = t.strip(" .,!?;:-")
+    if len(bare) < 3:
+        return "", "too_short"
+    if HALLUCINATION_RE.match(bare):
+        return "", "stock_hallucination"
+    words = WORD_TOKEN_RE.findall(t.lower())
+    if words:
+        # Drop greedy repetition loops (e.g. "FOCE, FOCE, FOCE, FOCE...").
+        run = 1
+        for i in range(1, len(words)):
+            if words[i] == words[i - 1]:
+                run += 1
+                if run >= 4:
+                    return "", f"repeat_loop:{words[i]}"
+            else:
+                run = 1
+        if len(words) >= 8 and (len(set(words)) / len(words)) < 0.35:
+            return "", "low_lexical_diversity"
+    return t, ""
 
 
 def _clean_transcript(text: str) -> str:
-    t = " ".join(str(text or "").strip().split())
-    if len(t) < 4:
-        return ""
-    bare = t.strip(" .,!?;:-")
-    if len(bare) < 3 or HALLUCINATION_RE.match(bare):
-        return ""
-    return t
+    return _clean_transcript_with_reason(text)[0]
+
+
+def _rotate_transcript_log() -> None:
+    """Shift .gz archives up and gzip-compress the active JSONL file (~6x smaller)."""
+    for idx in range(LOG_MAX_BACKUPS, 0, -1):
+        src = f"{TRANSCRIPT_LOG}.{idx}.gz"
+        if not os.path.exists(src):
+            continue
+        if idx == LOG_MAX_BACKUPS:
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+        else:
+            try:
+                os.replace(src, f"{TRANSCRIPT_LOG}.{idx + 1}.gz")
+            except OSError:
+                pass
+    gz_path = f"{TRANSCRIPT_LOG}.1.gz"
+    tmp_path = f"{gz_path}.tmp"
+    with open(TRANSCRIPT_LOG, "rb") as f_in, gzip.open(tmp_path, "wb", compresslevel=6) as f_out:
+        shutil.copyfileobj(f_in, f_out)
+    os.replace(tmp_path, gz_path)
+    with open(TRANSCRIPT_LOG, "wb"):
+        pass
+
+
+def _append_transcript_log(entry: dict[str, Any]) -> None:
+    if not TRANSCRIPT_LOG:
+        return
+    line = json.dumps(entry, separators=(",", ":")) + "\n"
+    with log_lock:
+        try:
+            parent = os.path.dirname(TRANSCRIPT_LOG)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            if os.path.exists(TRANSCRIPT_LOG) and os.path.getsize(TRANSCRIPT_LOG) >= LOG_MAX_BYTES:
+                if LOG_MAX_BACKUPS > 0:
+                    _rotate_transcript_log()
+                else:
+                    os.replace(TRANSCRIPT_LOG, f"{TRANSCRIPT_LOG}.1")
+            with open(TRANSCRIPT_LOG, "a", encoding="utf-8") as fh:
+                fh.write(line)
+        except OSError:
+            pass
+
+
+def _read_recent_logs(limit: int) -> list[dict[str, Any]]:
+    if not TRANSCRIPT_LOG or not os.path.exists(TRANSCRIPT_LOG):
+        return []
+    limit = max(1, min(limit, 500))
+    try:
+        with log_lock:
+            with open(TRANSCRIPT_LOG, "r", encoding="utf-8") as fh:
+                lines = fh.readlines()[-limit:]
+    except OSError:
+        return []
+    out: list[dict[str, Any]] = []
+    for ln in lines:
+        try:
+            out.append(json.loads(ln))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def _prepare_audio(audio_f32: np.ndarray) -> np.ndarray:
+    """Remove DC offset and softly normalize very hot or quiet VHF clips."""
+    if audio_f32.size == 0:
+        return audio_f32
+    x = audio_f32 - float(np.mean(audio_f32))
+    rms = float(np.sqrt(np.mean(x * x)))
+    if rms > 0.14:
+        x = x * (0.12 / rms)
+    elif 0.002 < rms < 0.04:
+        x = x * min(3.5, 0.08 / rms)
+    peak = float(np.max(np.abs(x)))
+    if peak > 0.95:
+        x = x * (0.95 / peak)
+    return x.astype(np.float32, copy=False)
 
 
 def _http_get_json(url: str, timeout: float = 5.0) -> Any:
@@ -71,7 +191,7 @@ def _http_get_json(url: str, timeout: float = 5.0) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _http_post_json(url: str, body: dict[str, Any], timeout: float = 5.0) -> None:
+def _http_post_json(url: str, body: dict[str, Any], timeout: float = 5.0) -> dict[str, Any]:
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -79,31 +199,95 @@ def _http_post_json(url: str, body: dict[str, Any], timeout: float = 5.0) -> Non
         headers={"Content-Type": "application/json", "User-Agent": "AtcWhisper/1.0"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout):
-        pass
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8")
+        try:
+            parsed = json.loads(raw) if raw else {}
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}
 
 
-def _transcribe(audio_f32: np.ndarray, station: str) -> str:
+def _try_remote_transcribe(raw_pcm: bytes, station: str, prompt: str) -> tuple[str, str] | None:
+    """Offload transcription to REMOTE_STT_URL (e.g. GamingPC RTX GPU) if reachable."""
+    global remote_down_until, remote_last_model
+    if not REMOTE_STT_URL:
+        return None
+    now = time.monotonic()
+    with remote_lock:
+        if now < remote_down_until:
+            return None
+    parsed = urllib.parse.urlsplit(REMOTE_STT_URL)
+    host = parsed.hostname
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if not host:
+        return None
+    try:
+        with socket.create_connection((host, port), timeout=0.6):
+            pass
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "User-Agent": "AtcWhisperProxy/1.0",
+        }
+        if prompt:
+            headers["X-Atc-Prompt-B64"] = base64.b64encode(prompt.encode("utf-8")).decode("ascii")
+        req = urllib.request.Request(
+            f"{REMOTE_STT_URL}/transcribe?station={station}",
+            data=raw_pcm,
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+        if res.get("ok"):
+            rmodel = f"gpu:{res.get('model') or 'remote'}"
+            with remote_lock:
+                remote_last_model = rmodel
+            return str(res.get("text") or ""), rmodel
+    except Exception as exc:
+        with remote_lock:
+            remote_down_until = time.monotonic() + 20.0
+        print(f"[fallback] remote GPU STT unreachable ({exc}); using local {MODEL_NAME}", flush=True)
+    return None
+
+
+def _transcribe_with_backend(raw_pcm: bytes, audio_f32: np.ndarray, station: str) -> tuple[str, str]:
     prompt = ""
     try:
         res = _http_get_json(f"{RADAR_URL}/api/atc/prompt?station={station}", timeout=3.0)
         prompt = str(res.get("prompt") or "")
     except Exception:
         pass
+    remote = _try_remote_transcribe(raw_pcm, station, prompt)
+    if remote is not None:
+        return remote
+    prepared = _prepare_audio(audio_f32)
     assert model is not None
     with model_lock:
         segments, _ = model.transcribe(
-            audio_f32,
+            prepared,
             language="en",
-            beam_size=1,
-            best_of=1,
-            temperature=0.0,
+            beam_size=BEAM_SIZE,
+            best_of=max(1, BEAM_SIZE),
+            temperature=TEMPERATURES,
+            repetition_penalty=1.18,
+            no_repeat_ngram_size=3,
+            compression_ratio_threshold=2.2,
+            log_prob_threshold=-1.0,
+            no_speech_threshold=0.6,
+            hallucination_silence_threshold=1.5,
             initial_prompt=prompt or None,
-            vad_filter=False,
+            vad_filter=VAD_FILTER,
+            vad_parameters={"min_silence_duration_ms": 350, "speech_pad_ms": 200} if VAD_FILTER else None,
             condition_on_previous_text=False,
         )
         text = " ".join(s.text.strip() for s in segments).strip()
-    return text
+    return text, MODEL_NAME
+
+
+def _transcribe(audio_f32: np.ndarray, station: str) -> str:
+    raw = (np.clip(audio_f32, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+    return _transcribe_with_backend(raw, audio_f32, station)[0]
 
 
 class StreamWorker(threading.Thread):
@@ -254,13 +438,27 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        if urllib.parse.urlsplit(self.path).path != "/health":
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/transcripts":
+            qs = urllib.parse.parse_qs(parsed.query)
+            try:
+                limit = int((qs.get("limit") or ["50"])[0])
+            except ValueError:
+                limit = 50
+            items = _read_recent_logs(limit)
+            self._send_json(200, {"count": len(items), "model": MODEL_NAME, "items": items})
+            return
+        if parsed.path != "/health":
             self._send_json(404, {"error": "not found"})
             return
         with status_lock:
             payload = {
                 "ok": model is not None,
-                "model": MODEL_NAME,
+                "model": tap_stats.get("last_model") or MODEL_NAME,
+                "fallback_model": MODEL_NAME,
+                "remote_stt_url": REMOTE_STT_URL or None,
+                "beam_size": BEAM_SIZE,
+                "vad_filter": VAD_FILTER,
                 "radar_url": RADAR_URL,
                 "workers": worker_status,
                 "tap": dict(tap_stats),
@@ -296,11 +494,21 @@ class HealthHandler(BaseHTTPRequestHandler):
 
         t0 = time.monotonic()
         pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-        text = _clean_transcript(_transcribe(pcm, station))
+        dur_s = round(pcm.size / SAMPLE_RATE, 2)
+        peak_rms = round(float(np.sqrt(np.mean(pcm * pcm))), 4) if pcm.size else 0.0
+        raw_text, used_model = _transcribe_with_backend(raw, pcm, station)
+        text, filtered_reason = _clean_transcript_with_reason(raw_text)
         elapsed_ms = int(round((time.monotonic() - t0) * 1000))
 
         with status_lock:
             tap_stats["transcribe_count"] = int(tap_stats["transcribe_count"]) + 1
+            if used_model.startswith("gpu:"):
+                tap_stats["remote_count"] = int(tap_stats["remote_count"]) + 1
+            else:
+                tap_stats["local_count"] = int(tap_stats["local_count"]) + 1
+            tap_stats["last_model"] = used_model
+            if filtered_reason:
+                tap_stats["filtered_count"] = int(tap_stats["filtered_count"]) + 1
             tap_stats["last_ms"] = elapsed_ms
             tap_stats["last_view"] = view_id
             tap_stats["last_ts"] = time.time()
@@ -308,17 +516,37 @@ class HealthHandler(BaseHTTPRequestHandler):
                 tap_stats["last_text"] = text
 
         posted = False
+        matched_callsign = None
+        matched_phrase = None
+        confidence = 0.0
+        now_ts = time.time()
         if text:
             try:
-                _http_post_json(
+                post_res = _http_post_json(
                     f"{RADAR_URL}/api/atc/caption",
-                    {"view": view_id, "station": station, "text": text, "label": label, "ts": time.time()},
+                    {"view": view_id, "station": station, "text": text, "label": label, "ts": now_ts},
                 )
+                cap = post_res.get("caption") or {}
+                matched_callsign = cap.get("matched_callsign")
+                matched_phrase = cap.get("matched_phrase")
+                confidence = float(cap.get("confidence") or 0.0)
                 posted = True
             except Exception as exc:
-                self._send_json(502, {"ok": False, "text": text, "elapsed_ms": elapsed_ms, "error": str(exc)[:120]})
+                _append_transcript_log({
+                    "ts": round(now_ts, 2), "view": view_id, "station": station, "label": label,
+                    "model": used_model, "dur_s": dur_s, "peak_rms": peak_rms, "elapsed_ms": elapsed_ms,
+                    "raw_text": raw_text, "text": text, "filtered": filtered_reason,
+                    "post_error": str(exc)[:120],
+                })
+                self._send_json(502, {"ok": False, "text": text, "model": used_model, "elapsed_ms": elapsed_ms, "error": str(exc)[:120]})
                 return
-        self._send_json(200, {"ok": True, "text": text, "posted": posted, "elapsed_ms": elapsed_ms})
+        _append_transcript_log({
+            "ts": round(now_ts, 2), "view": view_id, "station": station, "label": label,
+            "model": used_model, "dur_s": dur_s, "peak_rms": peak_rms, "elapsed_ms": elapsed_ms,
+            "raw_text": raw_text, "text": text, "filtered": filtered_reason,
+            "matched_callsign": matched_callsign, "matched_phrase": matched_phrase, "confidence": confidence,
+        })
+        self._send_json(200, {"ok": True, "text": text, "model": used_model, "filtered": filtered_reason, "posted": posted, "elapsed_ms": elapsed_ms})
 
 
 def main() -> None:

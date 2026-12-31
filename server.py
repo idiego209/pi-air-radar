@@ -25,6 +25,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from airlabs import AirLabsManager
 from atc import AtcManager, build_whisper_prompt, is_safe_stream_url
 from collectors import NetworkCollector, SpaceCollector, WeatherCollector
 from nest import NestManager
@@ -269,6 +270,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "hnl_dep": {"label": "HNL TWR/GND", "url": ""},
         },
     },
+    "airlabs": {
+        "enabled": False,
+        "api_key": "",
+        "include_hnl": False,
+        "board_interval_min": 120,
+        "daily_limit": 30,
+        "monthly_limit": 900,
+        "fallback_daily_limit": 6,
+    },
 }
 
 
@@ -346,6 +356,7 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
         "nest": dict(DEFAULT_CONFIG["nest"], **(src.get("nest") or {})),
         "ring": dict(DEFAULT_CONFIG["ring"], **(src.get("ring") or {})),
         "atc": {**dict(DEFAULT_CONFIG["atc"], **src_atc), "streams": merged_streams},
+        "airlabs": dict(DEFAULT_CONFIG["airlabs"], **(src.get("airlabs") or {})),
     }
     if "station_name" in raw:
         name = str(raw["station_name"]).strip()[:32]
@@ -560,12 +571,46 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
                         if u and not is_safe_stream_url(u):
                             raise ValueError(f"Invalid stream URL for {vid}.")
                         streams[vid]["url"] = u
+
+    if isinstance(raw.get("airlabs"), dict):
+        al_raw = raw["airlabs"]
+        al = cfg["airlabs"]
+        for key in ("enabled", "include_hnl"):
+            if key in al_raw:
+                al[key] = bool(al_raw[key])
+        if "api_key" in al_raw:
+            ak = str(al_raw["api_key"] or "").strip()
+            if ak:
+                al["api_key"] = ak[:256]
+        if al_raw.get("clear_api_key"):
+            al["api_key"] = ""
+        if "board_interval_min" in al_raw:
+            iv = safe_int(al_raw["board_interval_min"])
+            if iv is None or not (30 <= iv <= 720):
+                raise ValueError("AirLabs board interval must be between 30 and 720 minutes.")
+            al["board_interval_min"] = iv
+        if "daily_limit" in al_raw:
+            dl = safe_int(al_raw["daily_limit"])
+            if dl is None or not (1 <= dl <= 200):
+                raise ValueError("AirLabs daily limit must be between 1 and 200.")
+            al["daily_limit"] = dl
+        if "monthly_limit" in al_raw:
+            ml = safe_int(al_raw["monthly_limit"])
+            if ml is None or not (1 <= ml <= 5000):
+                raise ValueError("AirLabs monthly limit must be between 1 and 5000.")
+            al["monthly_limit"] = ml
+        if "fallback_daily_limit" in al_raw:
+            fl = safe_int(al_raw["fallback_daily_limit"])
+            if fl is None or not (0 <= fl <= 50):
+                raise ValueError("AirLabs fallback daily limit must be between 0 and 50.")
+            al["fallback_daily_limit"] = fl
     return cfg
 
 
 def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Strip secret UniFi API key before returning config over HTTP."""
+    """Strip secret API keys before returning config over HTTP."""
     uni = cfg.get("unifi") or {}
+    al = cfg.get("airlabs") or {}
     car = cfg.get("carousel") or DEFAULT_CONFIG["carousel"]
     return {
         **cfg,
@@ -583,6 +628,15 @@ def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
             "verify_ssl": bool(uni.get("verify_ssl", False)),
             "has_api_key": bool(uni.get("api_key")),
         },
+        "airlabs": {
+            "enabled": bool(al.get("enabled")),
+            "include_hnl": bool(al.get("include_hnl")),
+            "board_interval_min": int(al.get("board_interval_min") or 120),
+            "daily_limit": int(al.get("daily_limit") or 30),
+            "monthly_limit": int(al.get("monthly_limit") or 900),
+            "fallback_daily_limit": int(al["fallback_daily_limit"]) if al.get("fallback_daily_limit") is not None else 6,
+            "has_api_key": bool(al.get("api_key")),
+        },
     }
 
 
@@ -593,6 +647,32 @@ def _airport_aliases(code: str) -> set[str]:
     if up in AIRPORT_CODE_ALIASES:
         return AIRPORT_CODE_ALIASES[up]
     return {up, f"K{up}", f"P{up}"}
+
+
+def _is_route_plausible(ac: dict[str, Any], route: dict[str, Any]) -> bool:
+    """Reject stale/reassigned ADSBDB routes that contradict live aircraft position/altitude."""
+    orig = route.get("origin") or {}
+    dest = route.get("destination") or {}
+    olat, olon = safe_float(orig.get("lat")), safe_float(orig.get("lon"))
+    dlat, dlon = safe_float(dest.get("lat")), safe_float(dest.get("lon"))
+    alat, alon = safe_float(ac.get("lat")), safe_float(ac.get("lon"))
+    if None in (olat, olon, dlat, dlon, alat, alon):
+        return True
+    d_orig = haversine_nm(alat, alon, olat, olon)
+    d_dest = haversine_nm(alat, alon, dlat, dlon)
+    # Near either endpoint (incl. OAK/SJC/inter-island) -> plausible.
+    if min(d_orig, d_dest) <= 25.0:
+        return True
+    # On ground or low terminal flight far from both claimed airports -> stale flight number.
+    alt = ac.get("alt_ft")
+    dist_home = safe_float(ac.get("dist_nm"))
+    if ac.get("on_ground") or (alt is not None and alt <= 4000 and dist_home is not None and dist_home <= 8.0):
+        return False
+    # Huge great-circle detour -> reassigned flight number (e.g. ORD->SDF seen over SFO).
+    d_route = haversine_nm(olat, olon, dlat, dlon)
+    if (d_orig + d_dest - d_route) > max(180.0, 0.25 * d_route):
+        return False
+    return True
 
 
 def _classify_airport_role(ac: dict[str, Any], airport_code: str) -> tuple[str, str]:
@@ -644,9 +724,16 @@ def _classify_airport_role(ac: dict[str, Any], airport_code: str) -> tuple[str, 
         return ("departure", phase)
     if is_dest and not is_orig:
         return ("arrival", phase)
-    if not has_route and dist_nm is not None and dist_nm <= 1.9 and ac_class not in {"ga", "heli"}:
-        if on_ground or alt is None or alt <= 2000:
+    if not has_route and dist_nm is not None and ac_class not in {"ga", "heli"}:
+        if dist_nm <= 2.3 and (on_ground or alt is None or alt <= 2000):
             return ("surface", phase)
+        # Keep low final-approach / initial-climb airliners when route data is missing or discarded as stale
+        # (<= 6.5 NM stays inside SFO/HNL terminal airspace without grabbing OAK at 9.1 NM).
+        if not on_ground and dist_nm <= 6.5 and alt is not None and alt <= 5000:
+            if vrate < -250:
+                return ("arrival", "APP")
+            if vrate > 250:
+                return ("departure", "DEP")
     return ("other", phase)
 
 
@@ -811,6 +898,7 @@ class RadarEngine:
         self.network = NetworkCollector(self.get_config, self._stop_event)
         self.nest = NestManager(self.data_dir, self.get_config, self._stop_event)
         self.atc = AtcManager(self.get_config)
+        self.airlabs = AirLabsManager(self.data_dir / "cache.db", self.get_config, PRESET_AIRPORTS)
 
     @staticmethod
     def _new_station_state() -> dict[str, Any]:
@@ -891,10 +979,12 @@ class RadarEngine:
         self.space.start()
         self.network.start()
         self.nest.start()
+        self.airlabs.start()
 
     def stop(self) -> None:
         self._stop_event.set()
         self._poll_event.set()
+        self.airlabs.stop()
 
     def _load_config(self) -> dict[str, Any]:
         if self.config_path.exists():
@@ -1219,9 +1309,20 @@ class RadarEngine:
         for ac in aircraft_copy:
             cs = ac["callsign"]
             if cs and CALLSIGN_ROUTE_RE.match(cs):
-                _, route = self.route_cache.get(cs)
-                if route:
-                    ac["route"] = route
+                al_hit, al_route = self.airlabs.get_cached_route(cs)
+                if al_hit and al_route and _is_route_plausible(ac, al_route):
+                    ac["route"] = al_route
+                    ac["route_source"] = "airlabs"
+                else:
+                    _, route = self.route_cache.get(cs)
+                    if route:
+                        if _is_route_plausible(ac, route):
+                            ac["route"] = route
+                            ac["route_source"] = "adsbdb"
+                        else:
+                            ac["route_stale"] = True
+                            if ac.get("is_commercial") and ac.get("dist_nm", 99) <= 12.0:
+                                self.airlabs.enqueue_fallback(cs)
             role, phase = _classify_airport_role(ac, ap_code)
             ac["flight_role"] = role
             ac["flight_phase"] = phase
@@ -1448,6 +1549,9 @@ def make_handler(engine: RadarEngine):
             if path == "/api/config":
                 self._send_json(200, {"config": public_config(engine.get_config()), "presets": STATION_PRESETS})
                 return
+            if path == "/api/airlabs/status":
+                self._send_json(200, engine.airlabs.get_status())
+                return
             if path == "/api/atc/status":
                 qs = urllib.parse.parse_qs(parsed.query)
                 view_id = (qs.get("view") or ["radar"])[0]
@@ -1615,6 +1719,17 @@ def make_handler(engine: RadarEngine):
                     self._send_json(200, {"ok": True, "config": public_config(cfg)})
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
+                return
+            if parsed.path == "/api/airlabs/sync":
+                if not _is_lan_client(self.client_address[0]):
+                    self._send_json(403, {"error": "LAN only"})
+                    return
+                code = str(raw.get("icao") or "KSFO").strip().upper()
+                if code not in {"KSFO", "PHNL"}:
+                    self._send_json(400, {"error": "Only KSFO or PHNL supported."})
+                    return
+                res = engine.airlabs.sync_airport_board(code, force=True)
+                self._send_json(200 if res.get("ok") else 400, res)
                 return
             if parsed.path == "/api/nest/webrtc/start":
                 try:

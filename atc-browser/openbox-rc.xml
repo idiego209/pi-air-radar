@@ -18,26 +18,26 @@
     <application class="atc-twr">
       <decor>yes</decor>
       <maximized>no</maximized>
-      <position force="yes">
-        <x>0</x>
-        <y>0</y>
-      </position>
-      <size>
-        <width>720</width>
-        <height>800</height>
-      </size>
+      <position force="yes"><x>0</x><y>0</y></position>
+      <size><width>800</width><height>450</height></size>
     </application>
     <application class="atc-app">
       <decor>yes</decor>
       <maximized>no</maximized>
-      <position force="yes">
-        <x>720</x>
-        <y>0</y>
-      </position>
-      <size>
-        <width>720</width>
-        <height>800</height>
-      </size>
+      <position force="yes"><x>800</x><y>0</y></position>
+      <size><width>800</width><height>450</height></size>
+    </application>
+    <application class="atc-hnl-twr">
+      <decor>yes</decor>
+      <maximized>no</maximized>
+      <position force="yes"><x>0</x><y>450</y></position>
+      <size><width>800</width><height>450</height></size>
+    </application>
+    <application class="atc-hnl-app">
+      <decor>yes</decor>
+      <maximized>no</maximized>
+      <position force="yes"><x>800</x><y>450</y></position>
+      <size><width>800</width><height>450</height></size>
     </application>
   </applications>
 </openbox_config>

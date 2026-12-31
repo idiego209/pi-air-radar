@@ -59,6 +59,7 @@ AIRLINE_TELEPHONY: dict[str, tuple[str, ...]] = {
     "ENY": ("envoy",),
     "RPA": ("brickyard", "republic"),
     "EJA": ("execjet", "netjets"),
+    "LXJ": ("flexjet", "flex jet"),
     "N": ("november",),
     "OPS": ("ops", "operations"),
 }
@@ -335,35 +336,67 @@ def match_callsign(text: str, aircraft_list: list[dict[str, Any]]) -> dict[str, 
     return None
 
 
+DISPLAY_AIRLINE_NAME: dict[str, str] = {
+    "KLM": "KLM",
+    "UPS": "UPS",
+    "ABX": "ABX",
+    "EVA": "EVA",
+    "FDX": "FedEx",
+    "JBU": "JetBlue",
+    "SKW": "SkyWest",
+    "WJA": "WestJet",
+    "AMX": "AeroMexico",
+    "JAL": "Japan Air",
+    "ANA": "All Nippon",
+    "KAL": "Korean Air",
+    "AAR": "Asiana",
+    "AFR": "Air France",
+    "ACA": "Air Canada",
+    "ANZ": "New Zealand",
+    "SCX": "Sun Country",
+    "CAL": "Dynasty",
+    "BAW": "Speedbird",
+    "EJA": "ExecJet",
+    "LXJ": "Flexjet",
+}
+
+
 def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]]) -> str:
-    """Build a short Whisper initial_prompt primed with local runways and active callsigns."""
+    """Build a concise Whisper initial_prompt primed with ATC phraseology and active spoken callsigns."""
     if station_id == "hnl":
-        head = "Honolulu Tower, Honolulu Approach, Departure, PHNL, runway 8L, 8R, 26L, 26R, 4L, 4R, 22L, 22R, Reef Runway. "
+        head = (
+            "Honolulu Tower, Honolulu Approach, Departure, PHNL, runway 8L, 8R, 26L, 26R, 4L, 4R, 22L, 22R, Reef Runway. "
+            "Descend and maintain, climb and maintain, heading, visual separation, hold short, line up and wait, "
+            "cleared ILS, cleared to land, cleared for takeoff, heavy. "
+        )
     else:
-        head = "San Francisco Tower, NorCal Approach, Ground, KSFO, runway 28L, 28R, 10L, 10R, 1L, 1R, 19L, 19R, FAITH, CEPIN, DUMBA, BERKS. "
-    seen_airlines: list[str] = []
+        head = (
+            "San Francisco Tower, NorCal Approach, Departure, KSFO, runway 28L, 28R, 10L, 10R, 1L, 1R, 19L, 19R, "
+            "FAITH, CEPIN, MENLO, DUMBA, AXMUL, BERKS, BDEGA, SERFR. "
+            "Descend and maintain, climb and maintain, heading, visual separation, hold short, line up and wait, "
+            "cleared ILS, cleared to land, cleared for takeoff, heavy. "
+        )
     cs_examples: list[str] = []
-    for ac in aircraft_list[:30]:
+    seen_cs: set[str] = set()
+    for ac in aircraft_list[:40]:
         cs = str(ac.get("callsign") or "").strip().upper()
-        if not cs:
+        if not cs or cs in seen_cs:
             continue
         m = re.match(r"^([A-Z]{3})(\d{1,4}[A-Z]?)$", cs)
-        if m:
-            prefix, num = m.group(1), m.group(2)
-            tele = AIRLINE_TELEPHONY.get(prefix)
-            if tele:
-                name = tele[0].title()
-                if name not in seen_airlines:
-                    seen_airlines.append(name)
-                cs_examples.append(f"{name} {num}")
-            else:
-                cs_examples.append(cs)
-        elif cs.startswith("N") and len(cs) >= 4:
-            cs_examples.append(cs)
-        if len(cs_examples) >= 18:
+        if not m:
+            continue
+        prefix, num = m.group(1), m.group(2)
+        tele = AIRLINE_TELEPHONY.get(prefix)
+        if not tele:
+            # Skip unpronounced raw ICAO codes (e.g. TAI562) that bias Whisper toward letter salad.
+            continue
+        name = DISPLAY_AIRLINE_NAME.get(prefix, tele[0].title())
+        cs_examples.append(f"{name} {num}")
+        seen_cs.add(cs)
+        if len(cs_examples) >= 14:
             break
     body = ", ".join(cs_examples)
-    return (head + ("Active: " + body + "." if body else "")).strip()[:600]
+    return (head + ("Active: " + body + "." if body else "")).strip()[:650]
 
 
 class AtcManager:
