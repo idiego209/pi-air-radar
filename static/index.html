@@ -14,9 +14,9 @@
     <header class="topbar" id="topbar">
       <div class="brand">
         <span class="pulse-dot" id="status-dot" aria-hidden="true"></span>
-        <span class="station-title" id="station-name">SFO RADAR</span>
+        <span class="station-title" id="station-name">SFO ARRIVALS</span>
         <span class="feed-pill" id="feed-status">CONNECTING</span>
-        <span class="view-badge" id="view-badge">SFO TRAFFIC</span>
+        <span class="view-badge" id="view-badge">APPROACH</span>
       </div>
 
       <div class="topbar-metrics">
@@ -59,7 +59,7 @@
               <div class="wx-radar-line hidden" id="radar-wx-status">WX SYNCING…</div>
             </div>
 
-            <div class="alt-legend" aria-label="Altitude color scale">
+            <div class="alt-legend" id="scope-legend" aria-label="Color scale">
               <span class="legend-item"><i style="background:#fb923c"></i>GND</span>
               <span class="legend-item"><i style="background:#facc15"></i>&lt;8k</span>
               <span class="legend-item"><i style="background:#34d399"></i>8–18k</span>
@@ -488,13 +488,15 @@
         <button type="button" class="dock-btn" id="btn-next-slide" title="Next screen (→)">›</button>
       </div>
       <nav class="dock-pills" id="dock-pills" aria-label="Screens">
-        <button type="button" class="dock-pill active" data-goto="radar">1 SFO</button>
-        <button type="button" class="dock-pill" data-goto="hnl">2 HNL</button>
-        <button type="button" class="dock-pill" data-goto="weather">3 WEATHER</button>
-        <button type="button" class="dock-pill" data-goto="space">4 ISS &amp; SPACE</button>
-        <button type="button" class="dock-pill" data-goto="network">5 PI &amp; NET</button>
-        <button type="button" class="dock-pill" data-goto="unifi">6 UNIFI</button>
-        <button type="button" class="dock-pill" data-goto="clock">7 NIGHT</button>
+        <button type="button" class="dock-pill active" data-goto="radar">1 SFO ARR</button>
+        <button type="button" class="dock-pill" data-goto="sfo_dep">2 SFO DEP</button>
+        <button type="button" class="dock-pill" data-goto="hnl">3 HNL ARR</button>
+        <button type="button" class="dock-pill" data-goto="hnl_dep">4 HNL DEP</button>
+        <button type="button" class="dock-pill" data-goto="weather">5 WX</button>
+        <button type="button" class="dock-pill" data-goto="space">6 SPACE</button>
+        <button type="button" class="dock-pill" data-goto="network">7 NET</button>
+        <button type="button" class="dock-pill" data-goto="unifi">8 UNIFI</button>
+        <button type="button" class="dock-pill" data-goto="clock">9 NIGHT</button>
       </nav>
       <div class="dock-right">
         <span class="dock-countdown" id="dock-countdown">40s</span>
@@ -588,11 +590,11 @@
             <div class="field-row">
               <div class="field-group">
                 <label for="input-wx-lat">Weather Lat</label>
-                <input id="input-wx-lat" type="number" step="0.0001" min="-85" max="85" placeholder="optional">
+                <input id="input-wx-lat" type="number" step="any" min="-85" max="85" placeholder="optional">
               </div>
               <div class="field-group">
                 <label for="input-wx-lon">Weather Lon</label>
-                <input id="input-wx-lon" type="number" step="0.0001" min="-180" max="180" placeholder="optional">
+                <input id="input-wx-lon" type="number" step="any" min="-180" max="180" placeholder="optional">
               </div>
             </div>
           </div>
@@ -608,19 +610,31 @@
             </div>
             <div class="field-row">
               <div class="field-group">
-                <label for="input-dur-sfo">SFO Radar duration (s)</label>
+                <label for="input-dur-sfo">SFO Arr duration (s)</label>
                 <input id="input-dur-sfo" type="number" min="10" max="600" step="10">
               </div>
               <div class="field-group">
-                <label for="input-dur-hnl">HNL Radar duration (s)</label>
+                <label for="input-dur-sfo-dep">SFO Dep duration (s)</label>
+                <input id="input-dur-sfo-dep" type="number" min="10" max="600" step="10">
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="input-dur-hnl">HNL Arr duration (s)</label>
                 <input id="input-dur-hnl" type="number" min="10" max="600" step="10">
+              </div>
+              <div class="field-group">
+                <label for="input-dur-hnl-dep">HNL Dep duration (s)</label>
+                <input id="input-dur-hnl-dep" type="number" min="10" max="600" step="10">
               </div>
             </div>
             <div class="field-group">
               <label>Screens in Rotation</label>
               <div class="screen-checks">
-                <label class="check-row"><input type="checkbox" name="car-screen" value="radar"><span>SFO Radar</span></label>
-                <label class="check-row"><input type="checkbox" name="car-screen" value="hnl"><span>HNL Radar</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="radar"><span>SFO Arrivals</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="sfo_dep"><span>SFO Departures</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="hnl"><span>HNL Arrivals</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="hnl_dep"><span>HNL Departures</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="weather"><span>Weather &amp; Rain</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="space"><span>ISS &amp; Space Weather</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="network"><span>Pi &amp; Network</span></label>

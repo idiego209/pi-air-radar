@@ -6,8 +6,10 @@
   const FT_TO_M = 0.3048;
   const KT_TO_KMH = 1.852;
 
-  const FILTER_ORDER = ["airport", "airborne", "all", "commercial", "ga_heli"];
+  const FILTER_ORDER = ["arrivals", "departures", "airport", "airborne", "all", "commercial", "ga_heli"];
   const FILTER_LABELS = {
+    arrivals: "ARR",
+    departures: "DEP",
     airport: "ONLY",
     airborne: "AIRBORNE",
     all: "ALL",
@@ -16,10 +18,18 @@
   };
   const LABEL_ORDER = ["auto", "all", "off"];
 
-  const SLIDE_IDS = ["radar", "hnl", "weather", "space", "network", "unifi", "clock"];
+  const SLIDE_IDS = ["radar", "sfo_dep", "hnl", "hnl_dep", "weather", "space", "network", "unifi", "clock"];
+  const RADAR_META = {
+    radar:   { station: "sfo", view: "arr", cfgKey: null,            layer: "dark", title: "SFO ARRIVALS",   ranges: [15, 35, 60, 100] },
+    sfo_dep: { station: "sfo", view: "dep", cfgKey: "sfo_dep_radar", layer: "sat",  title: "SFO DEPARTURES", ranges: [1.5, 2.2, 4, 8] },
+    hnl:     { station: "hnl", view: "arr", cfgKey: "hnl_radar",     layer: "dark", title: "HNL ARRIVALS",   ranges: [15, 35, 60, 100] },
+    hnl_dep: { station: "hnl", view: "dep", cfgKey: "hnl_dep_radar", layer: "sat",  title: "HNL DEPARTURES", ranges: [1.5, 2.4, 4, 8] },
+  };
   const SLIDE_TITLES = {
-    radar: "SFO TRAFFIC",
-    hnl: "HNL TRAFFIC",
+    radar: "APPROACH",
+    sfo_dep: "SURFACE · RUNWAYS",
+    hnl: "APPROACH",
+    hnl_dep: "SURFACE · RUNWAYS",
     weather: "WEATHER & RAIN",
     space: "ORBIT & SPACE",
     network: "PI & NETWORK",
@@ -28,16 +38,28 @@
   };
 
   function isRadarSlide(slideId) {
-    return slideId === "radar" || slideId === "hnl";
+    return Object.prototype.hasOwnProperty.call(RADAR_META, slideId);
+  }
+
+  function currentRadarMeta(slideId) {
+    return RADAR_META[slideId || state.activeSlide] || RADAR_META.radar;
   }
 
   function activeStationId() {
-    return state.activeSlide === "hnl" ? "hnl" : "sfo";
+    return currentRadarMeta().station;
+  }
+
+  function activeViewId() {
+    return currentRadarMeta().view;
+  }
+
+  function isSurfaceView() {
+    return activeViewId() === "dep";
   }
 
   const state = {
     data: null,
-    stationData: { sfo: null, hnl: null },
+    viewData: {},
     config: null,
     presets: [],
     selectedHex: null,
@@ -88,7 +110,10 @@
     rangeBadge: document.getElementById("range-badge"),
     coordsBadge: document.getElementById("coords-badge"),
     wxRadarStatus: document.getElementById("radar-wx-status"),
+    scopeLegend: document.getElementById("scope-legend"),
     emergencyBanner: document.getElementById("emergency-banner"),
+    metricLabelAirborne: document.querySelector("#stat-airborne")?.previousElementSibling || null,
+    listTitleEl: document.querySelector(".list-header > span:first-child") || null,
     radarSlideEl: document.querySelector('.slide[data-slide="radar"]'),
     workspaceEl: document.querySelector('.slide[data-slide="radar"] .workspace'),
     sideRail: document.getElementById("side-rail"),
@@ -136,7 +161,9 @@
     chkCarEnabled: document.getElementById("chk-car-enabled"),
     inputCarInterval: document.getElementById("input-car-interval"),
     inputDurSfo: document.getElementById("input-dur-sfo"),
+    inputDurSfoDep: document.getElementById("input-dur-sfo-dep"),
     inputDurHnl: document.getElementById("input-dur-hnl"),
+    inputDurHnlDep: document.getElementById("input-dur-hnl-dep"),
     chkEmergency: document.getElementById("chk-emergency"),
     chkNightSched: document.getElementById("chk-night-sched"),
     inputNightStart: document.getElementById("input-night-start"),
@@ -194,16 +221,17 @@
     return { x, y };
   }
 
-  function chooseMapZoom(radiusNm, radiusPx, centerLat) {
+  function chooseMapZoom(radiusNm, radiusPx, centerLat, layer) {
     const cosLat = Math.max(0.25, Math.cos(toRad(centerLat)));
     const nmPerPx = radiusNm / Math.max(120, radiusPx);
     const metersPerPx = nmPerPx * 1852;
     const z = Math.log2((156543.03392 * cosLat) / metersPerPx);
-    return Math.max(5, Math.min(12, Math.round(z)));
+    const maxZ = layer === "sat" ? 15 : 12;
+    return Math.max(5, Math.min(maxZ, Math.round(z)));
   }
 
   function projectToCanvas(lat, lon, cfg) {
-    const cZoom = state.mapZoom || chooseMapZoom(cfg.radius_nm, state.radiusPx, cfg.lat);
+    const cZoom = state.mapZoom || chooseMapZoom(cfg.radius_nm, state.radiusPx, cfg.lat, cfg.map_layer);
     const c = latLonToMercator(cfg.lat, cfg.lon, cZoom);
     const p = latLonToMercator(lat, lon, cZoom);
     const scale = state.pxPerWorldPx || 1;
@@ -215,22 +243,26 @@
 
   function getStationViewConfig() {
     if (!state.config) return null;
-    const sid = activeStationId();
-    const st = (state.data && state.data.station_id === sid && state.data.station)
-      || (sid === "hnl" ? (state.config.hnl_radar || {}) : null);
+    const meta = currentRadarMeta();
+    const st = (state.data && state.data.station_id === meta.station && state.data.view === meta.view && state.data.station)
+      || (meta.cfgKey ? (state.config[meta.cfgKey] || {}) : null);
     if (st) {
       return {
         ...state.config,
-        station_name: st.station_name || state.config.station_name,
-        airport_code: st.airport_code || (sid === "hnl" ? "HNL" : "SFO"),
+        map_layer: st.map_layer || meta.layer,
+        view: meta.view,
+        station_name: st.station_name || meta.title,
+        airport_code: st.airport_code || meta.station.toUpperCase(),
         lat: st.lat != null ? st.lat : state.config.lat,
         lon: st.lon != null ? st.lon : state.config.lon,
-        radius_nm: st.radius_nm != null ? st.radius_nm : state.config.radius_nm,
+        radius_nm: st.radius_nm != null ? Number(st.radius_nm) : state.config.radius_nm,
         filter_mode: st.filter_mode || state.config.filter_mode,
       };
     }
     return {
       ...state.config,
+      map_layer: meta.layer,
+      view: meta.view,
       airport_code: state.config.airport_code || "SFO",
     };
   }
@@ -254,7 +286,7 @@
   function updateProjectionScale() {
     const cfg = getStationViewConfig();
     if (!cfg) return;
-    const z = chooseMapZoom(cfg.radius_nm, state.radiusPx, cfg.lat);
+    const z = chooseMapZoom(cfg.radius_nm, state.radiusPx, cfg.lat, cfg.map_layer);
     const cosLat = Math.max(0.25, Math.cos(toRad(cfg.lat)));
     const worldMetersPerPx = (156543.03392 * cosLat) / Math.pow(2, z);
     const targetMetersPerPx = (cfg.radius_nm * 1852) / Math.max(100, state.radiusPx);
@@ -278,8 +310,19 @@
     return { lat: toDeg(lat2), lon: toDeg(lon2) };
   }
 
+  function phaseColor(phase) {
+    if (phase === "T/O") return "#34d399";
+    if (phase === "DEP") return "#22d3ee";
+    if (phase === "TAXI") return "#facc15";
+    if (phase === "LND") return "#fb923c";
+    if (phase === "APP") return "#34d399";
+    if (phase === "GATE") return "#94a3b8";
+    return "#60a5fa";
+  }
+
   function altitudeColor(ac) {
     if (ac.is_emergency) return "#ef4444";
+    if (isSurfaceView() && ac.flight_phase) return phaseColor(ac.flight_phase);
     if (ac.on_ground || ac.alt_ft == null || ac.alt_ft < 1500) return "#fb923c";
     if (ac.alt_ft < 8000) return "#facc15";
     if (ac.alt_ft < 18000) return "#34d399";
@@ -338,8 +381,9 @@
   }
 
   /* ---------- Tile Cache ---------- */
-  function getTileImage(z, x, y, onLoad) {
-    const key = `${z}/${x}/${y}`;
+  function getTileImage(z, x, y, onLoad, layer) {
+    const lk = layer === "sat" ? "sat" : "dark";
+    const key = `${lk}:${z}/${x}/${y}`;
     let entry = state.tiles.get(key);
     if (entry) {
       if (onLoad && !entry.loaded && !entry.failed) entry.listeners.add(onLoad);
@@ -359,8 +403,8 @@
       entry.failed = true;
       entry.listeners.clear();
     };
-    img.src = `/api/tile/${z}/${x}/${y}.png?v=esri`;
-    if (state.tiles.size > 220) {
+    img.src = lk === "sat" ? `/api/tile/sat/${z}/${x}/${y}.png` : `/api/tile/${z}/${x}/${y}.png?v=esri`;
+    if (state.tiles.size > 320) {
       const oldestKey = state.tiles.keys().next().value;
       state.tiles.delete(oldestKey);
     }
@@ -463,13 +507,12 @@
     applyNightDimmer();
 
     if (isRadarSlide(targetId)) {
-      const sid = activeStationId();
       state.selectedHex = null;
-      state.data = state.stationData[sid] || null;
+      state.data = state.viewData[targetId] || null;
       resizeCanvas();
       updateProjectionScale();
       renderUI();
-      fetchState(sid);
+      fetchState(targetId);
       startRadarLoop();
     }
     for (const cb of hub.onSlideChangeCallbacks) {
@@ -565,6 +608,8 @@
 
   /* ---------- Filtering & Selection ---------- */
   function applyFilter(list, mode) {
+    if (mode === "arrivals") return list.filter((ac) => ac.flight_role === "arrival" && !ac.on_ground);
+    if (mode === "departures") return list.filter((ac) => ac.flight_role === "departure" || ac.flight_role === "surface");
     if (mode === "airport") return list.filter((ac) => !!ac.is_home_airport_traffic);
     if (mode === "all") return list;
     if (mode === "airborne") return list.filter((ac) => !ac.on_ground);
@@ -586,7 +631,22 @@
 
   /* ---------- Aircraft Vector Silhouettes ---------- */
   function drawAircraftIcon(ac, x, y, color, isSelected, isClosest) {
-    const size = isSelected ? 1.25 : 1.0;
+    const surface = isSurfaceView();
+    const isParked = surface && ac.flight_phase === "GATE" && !isSelected && !isClosest;
+    if (isParked) {
+      ctx.save();
+      ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+      ctx.strokeStyle = "rgba(4, 10, 18, 0.85)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const size = (isSelected ? 1.25 : 1.0) * (surface ? 1.32 : 1.0);
     const hdgRad = toRad((ac.track != null ? ac.track : 0) - 90);
 
     if (isSelected || isClosest) {
@@ -706,7 +766,7 @@
     const maxY = Math.min(maxTile, Math.floor((centerRain.y + (state.height - state.cy) / rainScale) / 256));
 
     ctx.save();
-    ctx.globalAlpha = 0.46;
+    ctx.globalAlpha = isSurfaceView() ? 0.28 : 0.46;
     for (let tx = minX; tx <= maxX; tx++) {
       const wrappedX = ((tx % (maxTile + 1)) + (maxTile + 1)) % (maxTile + 1);
       for (let ty = minY; ty <= maxY; ty++) {
@@ -780,6 +840,68 @@
     }
   }
 
+  function drawRunways(cfg) {
+    const list = (state.data && state.data.runways) || [];
+    if (!list.length) return;
+    const pxPerNm = state.radiusPx / Math.max(0.5, cfg.radius_nm);
+    const pxPerFt = pxPerNm / 6076.12;
+    for (const rwy of list) {
+      const p1 = projectToCanvas(rwy.lat1, rwy.lon1, cfg);
+      const p2 = projectToCanvas(rwy.lat2, rwy.lon2, cfg);
+      const wPx = Math.max(7, Math.min(20, (rwy.width_ft || 150) * pxPerFt * 1.6));
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+
+      ctx.save();
+      ctx.lineCap = "butt";
+      // Dark outer shoulder outline
+      ctx.strokeStyle = "rgba(3, 8, 16, 0.85)";
+      ctx.lineWidth = wPx + 4;
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      // Runway surface
+      ctx.strokeStyle = "rgba(30, 41, 59, 0.78)";
+      ctx.lineWidth = wPx;
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      // Threshold end ticks
+      const nx = -uy * (wPx * 0.46);
+      const ny = ux * (wPx * 0.46);
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.8)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(p1.x + nx, p1.y + ny); ctx.lineTo(p1.x - nx, p1.y - ny);
+      ctx.moveTo(p2.x + nx, p2.y + ny); ctx.lineTo(p2.x - nx, p2.y - ny);
+      ctx.stroke();
+      // Dashed centerline
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.55)";
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([7, 7]);
+      ctx.beginPath(); ctx.moveTo(p1.x + ux * 8, p1.y + uy * 8); ctx.lineTo(p2.x - ux * 8, p2.y - uy * 8); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Bold threshold labels pushed slightly outside each end
+      ctx.font = "700 10px ui-monospace, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 3;
+      const off = 16;
+      const lx1 = p1.x - ux * off;
+      const ly1 = p1.y - uy * off;
+      const lx2 = p2.x + ux * off;
+      const ly2 = p2.y + uy * off;
+      ctx.strokeStyle = "rgba(3, 8, 16, 0.92)";
+      ctx.strokeText(rwy.end1, lx1, ly1);
+      ctx.strokeText(rwy.end2, lx2, ly2);
+      ctx.fillStyle = "rgba(165, 243, 252, 0.95)";
+      ctx.fillText(rwy.end1, lx1, ly1);
+      ctx.fillText(rwy.end2, lx2, ly2);
+      ctx.restore();
+    }
+  }
+
   function renderFrame(ts) {
     if (!isRadarSlide(state.activeSlide)) {
       state.radarRafActive = false;
@@ -803,6 +925,7 @@
       return;
     }
 
+    const surface = cfg.view === "dep";
     const nowSec = Date.now() / 1000;
 
     if (cfg.show_map) {
@@ -817,11 +940,11 @@
       const maxY = Math.min(maxTile, Math.floor((centerWorld.y + (state.height - state.cy) / scale) / 256));
 
       ctx.save();
-      ctx.globalAlpha = 0.88;
+      ctx.globalAlpha = surface ? 0.84 : 0.88;
       for (let tx = minX; tx <= maxX; tx++) {
         const wrappedX = ((tx % (maxTile + 1)) + (maxTile + 1)) % (maxTile + 1);
         for (let ty = minY; ty <= maxY; ty++) {
-          const entry = getTileImage(z, wrappedX, ty);
+          const entry = getTileImage(z, wrappedX, ty, null, cfg.map_layer);
           if (entry.loaded) {
             const dx = state.cx + (tx * 256 - centerWorld.x) * scale;
             const dy = state.cy + (ty * 256 - centerWorld.y) * scale;
@@ -832,42 +955,47 @@
       ctx.restore();
 
       ctx.save();
-      ctx.fillStyle = "rgba(4, 22, 34, 0.34)";
+      ctx.fillStyle = surface ? "rgba(4, 14, 24, 0.30)" : "rgba(4, 22, 34, 0.34)";
       ctx.fillRect(0, 0, state.width, state.height);
       ctx.restore();
     }
 
     drawWeatherRadar(cfg);
-    drawRadarRings(cfg);
-    if (cfg.show_sweep) drawSweep();
+    if (surface) {
+      drawRunways(cfg);
+      drawRadarRings(cfg);
+    } else {
+      drawRadarRings(cfg);
+      if (cfg.show_sweep) drawSweep();
 
-    const occupiedStatic = [];
-    for (const ap of state.data.airports || []) {
-      const p = projectToCanvas(ap.lat, ap.lon, cfg);
-      if (p.x < -30 || p.x > state.width + 30 || p.y < -30 || p.y > state.height + 30) continue;
-      ctx.save();
-      ctx.strokeStyle = ap.major ? "rgba(34, 211, 238, 0.55)" : "rgba(126, 160, 180, 0.35)";
-      ctx.fillStyle = ap.major ? "rgba(34, 211, 238, 0.14)" : "rgba(126, 160, 180, 0.1)";
-      ctx.lineWidth = 1;
-      const r = ap.major ? 4.5 : 2.8;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.font = ap.major ? "600 10px ui-monospace, Menlo, monospace" : "500 9px ui-monospace, Menlo, monospace";
-      const lx = p.x + r + 4;
-      const ly = p.y + 3;
-      ctx.lineJoin = "round";
-      ctx.lineWidth = 2.8;
-      ctx.strokeStyle = "rgba(3, 8, 14, 0.9)";
-      ctx.strokeText(ap.code, lx, ly);
-      ctx.fillStyle = ap.major ? "rgba(165, 243, 252, 0.88)" : "rgba(148, 163, 184, 0.72)";
-      ctx.fillText(ap.code, lx, ly);
-      occupiedStatic.push({ x: lx - 1, y: ly - 10, w: ctx.measureText(ap.code).width + 3, h: 12 });
-      ctx.restore();
+      const occupiedStatic = [];
+      for (const ap of state.data.airports || []) {
+        const p = projectToCanvas(ap.lat, ap.lon, cfg);
+        if (p.x < -30 || p.x > state.width + 30 || p.y < -30 || p.y > state.height + 30) continue;
+        ctx.save();
+        ctx.strokeStyle = ap.major ? "rgba(34, 211, 238, 0.55)" : "rgba(126, 160, 180, 0.35)";
+        ctx.fillStyle = ap.major ? "rgba(34, 211, 238, 0.14)" : "rgba(126, 160, 180, 0.1)";
+        ctx.lineWidth = 1;
+        const r = ap.major ? 4.5 : 2.8;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = ap.major ? "600 10px ui-monospace, Menlo, monospace" : "500 9px ui-monospace, Menlo, monospace";
+        const lx = p.x + r + 4;
+        const ly = p.y + 3;
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = "rgba(3, 8, 14, 0.9)";
+        ctx.strokeText(ap.code, lx, ly);
+        ctx.fillStyle = ap.major ? "rgba(165, 243, 252, 0.88)" : "rgba(148, 163, 184, 0.72)";
+        ctx.fillText(ap.code, lx, ly);
+        occupiedStatic.push({ x: lx - 1, y: ly - 10, w: ctx.measureText(ap.code).width + 3, h: 12 });
+        ctx.restore();
+      }
+
+      drawWaypoints(cfg, occupiedStatic);
     }
-
-    drawWaypoints(cfg, occupiedStatic);
 
     const focus = getActiveFocusAircraft();
     if (focus && focus.ac.route) {
@@ -923,28 +1051,31 @@
       const color = altitudeColor(ac);
       drawAircraftIcon(ac, p.x, p.y, color, ac.hex === selectedHex, ac.hex === closestHex);
       hitList.push({ hex: ac.hex, x: p.x, y: p.y });
-      if (cfg.labels_mode !== "off") {
+      const skipGateLabel = cfg.view === "dep" && ac.flight_phase === "GATE" && cfg.labels_mode === "auto" && ac.hex !== selectedHex && ac.hex !== closestHex;
+      if (cfg.labels_mode !== "off" && !skipGateLabel) {
         labelCandidates.push({
           ac, x: p.x, y: p.y, color,
-          priority: ac.hex === selectedHex ? 1000 : ac.hex === closestHex ? 500 : ac.is_emergency ? 900 : -ac.dist_nm,
+          priority: ac.hex === selectedHex ? 1000 : ac.hex === closestHex ? 500 : ac.is_emergency ? 900 : (cfg.view === "dep" && ac.flight_phase === "T/O" ? 300 : -ac.dist_nm),
         });
       }
     }
     state.screenPositions = hitList;
     if (cfg.labels_mode !== "off") drawLabels(labelCandidates, cfg);
 
-    ctx.save();
-    ctx.strokeStyle = "#22d3ee";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(state.cx - 8, state.cy); ctx.lineTo(state.cx - 3, state.cy);
-    ctx.moveTo(state.cx + 3, state.cy); ctx.lineTo(state.cx + 8, state.cy);
-    ctx.moveTo(state.cx, state.cy - 8); ctx.lineTo(state.cx, state.cy - 3);
-    ctx.moveTo(state.cx, state.cy + 3); ctx.lineTo(state.cx, state.cy + 8);
-    ctx.stroke();
-    ctx.fillStyle = "#22d3ee";
-    ctx.beginPath(); ctx.arc(state.cx, state.cy, 2, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
+    if (!isSurfaceView()) {
+      ctx.save();
+      ctx.strokeStyle = "#22d3ee";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(state.cx - 8, state.cy); ctx.lineTo(state.cx - 3, state.cy);
+      ctx.moveTo(state.cx + 3, state.cy); ctx.lineTo(state.cx + 8, state.cy);
+      ctx.moveTo(state.cx, state.cy - 8); ctx.lineTo(state.cx, state.cy - 3);
+      ctx.moveTo(state.cx, state.cy + 3); ctx.lineTo(state.cx, state.cy + 8);
+      ctx.stroke();
+      ctx.fillStyle = "#22d3ee";
+      ctx.beginPath(); ctx.arc(state.cx, state.cy, 2, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
 
     scheduleNextRadarFrame();
   }
@@ -982,10 +1113,11 @@
       ctx.stroke();
 
       const val = cfg.radius_nm * frac * (cfg.units === "metric" ? NM_TO_KM : 1);
+      const valStr = val < 5 ? val.toFixed(1) : String(Math.round(val));
       ctx.font = "600 10px ui-monospace, Menlo, monospace";
       ctx.fillStyle = "rgba(34, 211, 238, 0.68)";
       ctx.textAlign = "center";
-      ctx.fillText(`${Math.round(val)} ${unitLabel}`, state.cx, state.cy - rr + 12);
+      ctx.fillText(`${valStr} ${unitLabel}`, state.cx, state.cy - rr + 12);
     }
 
     for (let deg = 0; deg < 360; deg += 5) {
@@ -1044,7 +1176,9 @@
     for (const c of candidates) {
       if (placed.length >= maxLabels && c.priority < 500) break;
       const line1 = displayLabel(c.ac);
-      const line2 = `${fmtShortAlt(c.ac, cfg.units)} ${vrateArrow(c.ac.vrate_fpm)}`.trim();
+      const line2 = isSurfaceView() && c.ac.flight_phase
+        ? `${c.ac.flight_phase} ${c.ac.gs_kt != null ? Math.round(c.ac.gs_kt) + "kt" : ""}`.trim()
+        : `${fmtShortAlt(c.ac, cfg.units)} ${vrateArrow(c.ac.vrate_fpm)}`.trim();
       const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 10;
       const boxH = 26;
       const ox = c.x + 12;
@@ -1097,19 +1231,59 @@
     if (els.btnWaypoints) els.btnWaypoints.classList.toggle("active", !!cfg.show_waypoints);
     els.btnLabels.textContent = `LBL: ${cfg.labels_mode.toUpperCase()}`;
     els.btnLabels.classList.toggle("active", cfg.labels_mode !== "off");
-    els.btnFilter.textContent = cfg.filter_mode === "airport"
-      ? `${cfg.airport_code || "SFO"} ONLY`
+    const apCode = cfg.airport_code || "SFO";
+    const filterTxt = cfg.filter_mode === "arrivals"
+      ? `${apCode} ARR`
+      : cfg.filter_mode === "departures"
+      ? `${apCode} DEP`
+      : cfg.filter_mode === "airport"
+      ? `${apCode} ONLY`
       : (FILTER_LABELS[cfg.filter_mode] || "AIRBORNE");
+    els.btnFilter.textContent = filterTxt;
     els.btnFilter.classList.toggle("active", cfg.filter_mode !== "all");
 
-    for (const btn of els.rangeButtons) {
-      const r = Number(btn.dataset.range);
-      btn.classList.toggle("active", r === cfg.radius_nm);
-      btn.textContent = cfg.units === "metric" ? `${Math.round(r * NM_TO_KM)}` : String(r);
+    const meta = currentRadarMeta();
+    const presets = meta.ranges || [15, 35, 60, 100];
+    els.rangeButtons.forEach((btn, i) => {
+      const r = presets[i] != null ? presets[i] : Number(btn.dataset.range);
+      btn.dataset.range = String(r);
+      btn.classList.toggle("active", Math.abs(r - Number(cfg.radius_nm)) < 0.05);
+      if (cfg.units === "metric") {
+        const km = r * NM_TO_KM;
+        btn.textContent = km < 10 ? km.toFixed(1) : String(Math.round(km));
+      } else {
+        btn.textContent = r < 5 ? String(r) : String(Math.round(r));
+      }
+    });
+
+    if (els.scopeLegend) {
+      if (isSurfaceView()) {
+        els.scopeLegend.innerHTML = [
+          '<span class="legend-item"><i style="background:#94a3b8"></i>GATE</span>',
+          '<span class="legend-item"><i style="background:#facc15"></i>TAXI</span>',
+          '<span class="legend-item"><i style="background:#34d399"></i>T/O</span>',
+          '<span class="legend-item"><i style="background:#22d3ee"></i>DEP</span>',
+        ].join("");
+      } else {
+        els.scopeLegend.innerHTML = [
+          '<span class="legend-item"><i style="background:#fb923c"></i>GND</span>',
+          '<span class="legend-item"><i style="background:#facc15"></i>&lt;8k</span>',
+          '<span class="legend-item"><i style="background:#34d399"></i>8–18k</span>',
+          '<span class="legend-item"><i style="background:#22d3ee"></i>18–30k</span>',
+          '<span class="legend-item"><i style="background:#60a5fa"></i>30k+</span>',
+        ].join("");
+      }
+    }
+    if (els.metricLabelAirborne) {
+      els.metricLabelAirborne.textContent = isSurfaceView() ? "ACTIVE" : "AIRBORNE";
+    }
+    if (els.listTitleEl) {
+      els.listTitleEl.textContent = isSurfaceView() ? "SURFACE & DEPARTURES" : "INBOUND TRAFFIC";
     }
 
     const unitSuffix = cfg.units === "metric" ? "km" : "NM";
-    const rangeDisp = cfg.units === "metric" ? Math.round(cfg.radius_nm * NM_TO_KM) : cfg.radius_nm;
+    const rangeVal = cfg.units === "metric" ? cfg.radius_nm * NM_TO_KM : cfg.radius_nm;
+    const rangeDisp = rangeVal < 5 ? rangeVal.toFixed(1) : String(Math.round(rangeVal));
     els.rangeBadge.textContent = `${rangeDisp} ${unitSuffix}`;
     els.coordsBadge.textContent = fmtCoords(cfg.lat, cfg.lon);
     els.stationName.textContent = cfg.station_name;
@@ -1142,7 +1316,7 @@
     else els.feedStatus.textContent = "SYNCING";
 
     els.statInRange.textContent = String(d.stats.in_range);
-    els.statAirborne.textContent = String(d.stats.airborne);
+    els.statAirborne.textContent = String(isSurfaceView() ? (d.stats.moving ?? d.stats.airborne) : d.stats.airborne);
     els.statCeiling.textContent = d.stats.max_alt_ft != null ? fmtShortAlt({ alt_ft: d.stats.max_alt_ft }, cfg.units) : "—";
 
     const emergencyList = d.aircraft.filter((ac) => ac.is_emergency);
@@ -1242,6 +1416,13 @@
       cs.className = "row-cs";
       cs.textContent = displayLabel(ac);
       top.appendChild(cs);
+      if (ac.flight_phase && (isSurfaceView() || ac.flight_phase === "APP")) {
+        const ph = document.createElement("span");
+        const phKey = ac.flight_phase.toLowerCase().replace("/", "");
+        ph.className = `phase-badge phase-${phKey}`;
+        ph.textContent = ac.flight_phase;
+        top.appendChild(ph);
+      }
       if (ac.route && ac.route.origin && ac.route.destination && ac.route.origin.iata && ac.route.destination.iata) {
         const rt = document.createElement("span");
         rt.className = "row-route";
@@ -1283,23 +1464,25 @@
   }
 
   /* ---------- Network & Config Persistence ---------- */
-  async function fetchState(requestedStation) {
-    const sid = requestedStation || activeStationId();
-    if (state.isFetching && !requestedStation) return;
+  async function fetchState(requestedSlide) {
+    const slideKey = isRadarSlide(requestedSlide) ? requestedSlide : (isRadarSlide(state.activeSlide) ? state.activeSlide : "radar");
+    const meta = currentRadarMeta(slideKey);
+    if (state.isFetching && !requestedSlide) return;
     state.isFetching = true;
     try {
-      const resp = await fetch(`/api/state?station=${encodeURIComponent(sid)}`, { cache: "no-store" });
+      const resp = await fetch(`/api/state?station=${encodeURIComponent(meta.station)}&view=${encodeURIComponent(meta.view)}`, { cache: "no-store" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const payload = await resp.json();
       const prevCfg = state.config;
-      state.stationData[sid] = payload;
+      state.viewData[slideKey] = payload;
       if (Array.isArray(payload.rain_frames)) {
         state.rainFrames = payload.rain_frames;
       }
       state.config = payload.config;
       state.presets = payload.presets || [];
       els.settingsHost.textContent = payload.hostname || "";
-      if (sid === activeStationId()) {
+      const activeKey = isRadarSlide(state.activeSlide) ? state.activeSlide : "radar";
+      if (slideKey === activeKey) {
         state.data = payload;
         updateProjectionScale();
         renderUI();
@@ -1319,8 +1502,12 @@
   }
 
   function patchStation(patch) {
-    if (activeStationId() === "hnl") {
-      return patchConfig({ hnl_radar: patch });
+    const meta = currentRadarMeta();
+    if (state.data && state.data.station) {
+      Object.assign(state.data.station, patch);
+    }
+    if (meta.cfgKey) {
+      return patchConfig({ [meta.cfgKey]: patch });
     }
     return patchConfig(patch);
   }
@@ -1330,7 +1517,9 @@
       state.config = {
         ...state.config,
         ...patch,
+        sfo_dep_radar: patch.sfo_dep_radar ? { ...(state.config.sfo_dep_radar || {}), ...patch.sfo_dep_radar } : state.config.sfo_dep_radar,
         hnl_radar: patch.hnl_radar ? { ...(state.config.hnl_radar || {}), ...patch.hnl_radar } : state.config.hnl_radar,
+        hnl_dep_radar: patch.hnl_dep_radar ? { ...(state.config.hnl_dep_radar || {}), ...patch.hnl_dep_radar } : state.config.hnl_dep_radar,
         carousel: patch.carousel ? { ...(state.config.carousel || {}), ...patch.carousel } : state.config.carousel,
       };
       updateProjectionScale();
@@ -1347,7 +1536,7 @@
       state.config = result.config;
       updateProjectionScale();
       syncCarouselDock();
-      await fetchState(activeStationId());
+      await fetchState(isRadarSlide(state.activeSlide) ? state.activeSlide : "radar");
       for (const cb of hub.onConfigChangeCallbacks) {
         try { cb(state.config); } catch (_e) { /* ignore */ }
       }
@@ -1391,7 +1580,9 @@
     els.inputCarInterval.value = car.interval_sec || 40;
     const durs = car.screen_durations || {};
     if (els.inputDurSfo) els.inputDurSfo.value = durs.radar != null ? durs.radar : 300;
+    if (els.inputDurSfoDep) els.inputDurSfoDep.value = durs.sfo_dep != null ? durs.sfo_dep : 300;
     if (els.inputDurHnl) els.inputDurHnl.value = durs.hnl != null ? durs.hnl : 300;
+    if (els.inputDurHnlDep) els.inputDurHnlDep.value = durs.hnl_dep != null ? durs.hnl_dep : 300;
     els.chkEmergency.checked = car.emergency_override !== false;
     const chosen = new Set(car.screens || SLIDE_IDS);
     for (const chk of document.querySelectorAll('input[name="car-screen"]')) {
@@ -1522,7 +1713,9 @@
         screen_durations: {
           ...((state.config && state.config.carousel && state.config.carousel.screen_durations) || {}),
           radar: Number(els.inputDurSfo ? els.inputDurSfo.value : 300),
+          sfo_dep: Number(els.inputDurSfoDep ? els.inputDurSfoDep.value : 300),
           hnl: Number(els.inputDurHnl ? els.inputDurHnl.value : 300),
+          hnl_dep: Number(els.inputDurHnlDep ? els.inputDurHnlDep.value : 300),
         },
         screens,
         emergency_override: els.chkEmergency.checked,
@@ -1571,16 +1764,20 @@
     const cfg = getStationViewConfig();
     if (!cfg) return;
     e.preventDefault();
-    const delta = e.deltaY > 0 ? 5 : -5;
-    const next = Math.max(10, Math.min(200, cfg.radius_nm + delta));
-    if (next !== cfg.radius_nm) {
-      if (activeStationId() === "hnl") {
-        state.config = { ...state.config, hnl_radar: { ...(state.config.hnl_radar || {}), radius_nm: next } };
-        if (state.data && state.data.station) state.data.station.radius_nm = next;
+    const meta = currentRadarMeta();
+    const isDep = meta.view === "dep";
+    const step = isDep ? (cfg.radius_nm < 5 ? 0.4 : 1) : 5;
+    const minR = isDep ? 1.0 : 10;
+    const maxR = isDep ? 20 : 200;
+    const delta = e.deltaY > 0 ? step : -step;
+    const next = Number(Math.max(minR, Math.min(maxR, cfg.radius_nm + delta)).toFixed(1));
+    if (Math.abs(next - cfg.radius_nm) > 0.01) {
+      if (meta.cfgKey) {
+        state.config = { ...state.config, [meta.cfgKey]: { ...(state.config[meta.cfgKey] || {}), radius_nm: next } };
       } else {
         state.config = { ...state.config, radius_nm: next };
-        if (state.data && state.data.station) state.data.station.radius_nm = next;
       }
+      if (state.data && state.data.station) state.data.station.radius_nm = next;
       updateProjectionScale();
       renderUI();
       clearTimeout(state.zoomSaveTimer);
