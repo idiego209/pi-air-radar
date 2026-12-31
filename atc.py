@@ -201,7 +201,7 @@ def _extract_candidates(text: str) -> list[tuple[str, str]]:
                     if j < n and tokens[j] == "flight":
                         j += 1
                     num_str, used = _parse_spoken_digits(tokens[j : j + 7])
-                    if num_str and len(num_str) <= 4:
+                    if num_str and len(num_str) <= 5:
                         raw_phrase = " ".join(tokens[i : j + used])
                         out.append((f"{icao}{num_str}", raw_phrase))
                     elif j < n and re.fullmatch(r"\d{1,4}[a-z]?", tokens[j]):
@@ -296,6 +296,42 @@ def match_callsign(text: str, aircraft_list: list[dict[str, Any]]) -> dict[str, 
         if len(cs) >= 4 and cs in compact:
             return {"hex": ac["hex"], "callsign": cs, "phrase": cs, "confidence": 0.85}
 
+    # 4. Airline-locked edit-distance-1 fallback (handles Whisper stutter like "United 12298" -> UAL1298).
+    def _edit_dist_le1(a: str, b: str) -> bool:
+        if abs(len(a) - len(b)) > 1:
+            return False
+        if a == b:
+            return True
+        if len(a) == len(b):
+            return sum(1 for x, y in zip(a, b) if x != y) == 1
+        if len(a) > len(b):
+            a, b = b, a
+        i = j = diffs = 0
+        while i < len(a) and j < len(b):
+            if a[i] == b[j]:
+                i += 1
+                j += 1
+            else:
+                diffs += 1
+                if diffs > 1:
+                    return False
+                j += 1
+        return True
+
+    fuzzy_hits: list[tuple[dict[str, Any], str]] = []
+    for hint, phrase in candidates:
+        m = re.match(r"^([A-Z]{3})(\d{3,5})$", hint.upper())
+        if not m or m.group(1) == "UNK":
+            continue
+        pref, hnum = m.group(1), m.group(2)
+        for cs, ac in by_cs.items():
+            mc = re.match(r"^([A-Z]{3})(\d{3,4})$", cs)
+            if mc and mc.group(1) == pref and _edit_dist_le1(hnum, mc.group(2)):
+                fuzzy_hits.append((ac, phrase))
+    if len(fuzzy_hits) == 1:
+        ac, phrase = fuzzy_hits[0]
+        return {"hex": ac["hex"], "callsign": ac["callsign"], "phrase": phrase, "confidence": 0.72}
+
     return None
 
 
@@ -344,6 +380,28 @@ class AtcManager:
             lambda: collections.deque(maxlen=self.MAX_CAPTIONS_PER_VIEW)
         )
         self._active_highlight: dict[str, dict[str, Any]] = {}
+        self._last_kiosk_view = "radar"
+
+    def note_kiosk_view(self, view_id: str) -> None:
+        if view_id in {"radar", "sfo_dep", "hnl", "hnl_dep"}:
+            with self._lock:
+                self._last_kiosk_view = view_id
+
+    def get_tap_target(self) -> dict[str, Any]:
+        cfg = self._get_config()
+        atc_cfg = cfg.get("atc") or {}
+        mode = str(atc_cfg.get("tap_target") or "auto").strip()
+        with self._lock:
+            kiosk_view = self._last_kiosk_view
+        view = kiosk_view if mode == "auto" else (mode if mode in {"radar", "sfo_dep", "hnl", "hnl_dep"} else kiosk_view)
+        station = "hnl" if view in {"hnl", "hnl_dep"} else "sfo"
+        return {
+            "enabled": bool(atc_cfg.get("enabled", True)),
+            "mode": mode,
+            "view": view,
+            "station": station,
+            "stt_url": str(atc_cfg.get("stt_url") or ""),
+        }
 
     def ingest_caption(
         self,

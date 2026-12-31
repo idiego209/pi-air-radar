@@ -258,6 +258,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "atc": {
         "enabled": True,
         "stt_url": "http://192.168.1.111:8090",
+        "tap_target": "auto",
         "highlight_sec": 10,
         "default_muted": True,
         "volume": 0.65,
@@ -535,6 +536,8 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
             if s_url and not s_url.startswith(("http://", "https://")):
                 raise ValueError("ATC STT URL must start with http:// or https://")
             atc["stt_url"] = s_url[:160]
+        if "tap_target" in a_raw and str(a_raw["tap_target"]) in {"auto", "radar", "sfo_dep", "hnl", "hnl_dep"}:
+            atc["tap_target"] = str(a_raw["tap_target"])
         if "highlight_sec" in a_raw:
             hs = safe_int(a_raw["highlight_sec"])
             if hs is None or not (4 <= hs <= 30):
@@ -1353,7 +1356,7 @@ def make_handler(engine: RadarEngine):
 
         def log_message(self, format: str, *args: Any) -> None:
             # Keep logs concise on Raspberry Pi journald.
-            if args and str(args[0]).startswith(("GET /api/state", "GET /api/tile", "GET /api/rain", "GET /api/health", "GET /api/weather", "GET /api/space", "GET /api/network", "GET /api/nest/status", "GET /api/ring/status", "GET /api/atc/status", "GET /api/atc/prompt")):
+            if args and str(args[0]).startswith(("GET /api/state", "GET /api/tile", "GET /api/rain", "GET /api/health", "GET /api/weather", "GET /api/space", "GET /api/network", "GET /api/nest/status", "GET /api/ring/status", "GET /api/atc/status", "GET /api/atc/prompt", "GET /api/atc/tap-target")):
                 return
             sys.stderr.write("%s - %s\n" % (self.address_string(), format % args))
 
@@ -1450,7 +1453,15 @@ def make_handler(engine: RadarEngine):
                 view_id = (qs.get("view") or ["radar"])[0]
                 if view_id not in {"radar", "sfo_dep", "hnl", "hnl_dep"}:
                     view_id = "radar"
+                if self.client_address[0] in {"127.0.0.1", "::1"}:
+                    engine.atc.note_kiosk_view(view_id)
                 self._send_json(200, engine.atc.get_status(view_id))
+                return
+            if path == "/api/atc/tap-target":
+                if not _is_lan_client(self.client_address[0]):
+                    self._send_json(403, {"error": "LAN only"})
+                    return
+                self._send_json(200, engine.atc.get_tap_target())
                 return
             if path == "/api/atc/config":
                 if not _is_lan_client(self.client_address[0]):

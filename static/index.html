@@ -679,6 +679,16 @@
                 <input id="input-atc-hl" type="number" min="4" max="30" step="1">
               </div>
             </div>
+            <div class="field-group">
+              <label for="input-atc-tap">Pi Browser Audio Target <span class="hint-tag">(captions any audio played on Pi)</span></label>
+              <select id="input-atc-tap">
+                <option value="auto">Auto — Active Radar View</option>
+                <option value="radar">SFO Arrivals</option>
+                <option value="sfo_dep">SFO Live (Arr &amp; Dep)</option>
+                <option value="hnl">HNL Arrivals</option>
+                <option value="hnl_dep">HNL Live (Arr &amp; Dep)</option>
+              </select>
+            </div>
             <div class="divider"></div>
             <div class="field-group">
               <label>Direct Audio Stream URLs (MP3 / Icecast — optional)</label>

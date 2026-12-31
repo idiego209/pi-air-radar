@@ -7,12 +7,15 @@ from /api/atc/prompt, and POSTs transcripts to /api/atc/caption.
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import re
 import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -44,6 +47,22 @@ model_lock = threading.Lock()
 model: WhisperModel | None = None
 status_lock = threading.Lock()
 worker_status: dict[str, dict[str, Any]] = {}
+tap_stats: dict[str, Any] = {"transcribe_count": 0, "last_text": "", "last_ts": None, "last_view": None, "last_ms": None}
+
+HALLUCINATION_RE = re.compile(
+    r"^(thank you(\s+for\s+watching)?|thanks for watching|you|bye|goodbye|okay|ok|uh+|um+|hmm+|\.+|\[.*\]|\(.*\)|music|subtitles by.*)$",
+    re.IGNORECASE,
+)
+
+
+def _clean_transcript(text: str) -> str:
+    t = " ".join(str(text or "").strip().split())
+    if len(t) < 4:
+        return ""
+    bare = t.strip(" .,!?;:-")
+    if len(bare) < 3 or HALLUCINATION_RE.match(bare):
+        return ""
+    return t
 
 
 def _http_get_json(url: str, timeout: float = 5.0) -> Any:
@@ -226,10 +245,17 @@ class HealthHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
 
+    def _send_json(self, code: int, obj: dict[str, Any]) -> None:
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:
-        if self.path != "/health":
-            self.send_response(404)
-            self.end_headers()
+        if urllib.parse.urlsplit(self.path).path != "/health":
+            self._send_json(404, {"error": "not found"})
             return
         with status_lock:
             payload = {
@@ -237,13 +263,62 @@ class HealthHandler(BaseHTTPRequestHandler):
                 "model": MODEL_NAME,
                 "radar_url": RADAR_URL,
                 "workers": worker_status,
+                "tap": dict(tap_stats),
             }
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._send_json(200, payload)
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path != "/transcribe":
+            self._send_json(404, {"error": "not found"})
+            return
+        if model is None:
+            self._send_json(503, {"error": "model loading"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._send_json(400, {"error": "invalid content-length"})
+            return
+        # Cap at ~14s of 16kHz s16le mono (448 KB).
+        if length < 3200 or length > 460000 or (length % 2 != 0):
+            self._send_json(400, {"error": "invalid audio size"})
+            return
+        raw = self.rfile.read(length)
+        qs = urllib.parse.parse_qs(parsed.query)
+        view_id = (qs.get("view") or ["radar"])[0]
+        if view_id not in VIEW_TO_STATION:
+            view_id = "radar"
+        station = (qs.get("station") or [VIEW_TO_STATION[view_id]])[0]
+        if station not in {"sfo", "hnl"}:
+            station = VIEW_TO_STATION[view_id]
+        label = str((qs.get("label") or ["LIVE AUDIO"])[0])[:24]
+
+        t0 = time.monotonic()
+        pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        text = _clean_transcript(_transcribe(pcm, station))
+        elapsed_ms = int(round((time.monotonic() - t0) * 1000))
+
+        with status_lock:
+            tap_stats["transcribe_count"] = int(tap_stats["transcribe_count"]) + 1
+            tap_stats["last_ms"] = elapsed_ms
+            tap_stats["last_view"] = view_id
+            tap_stats["last_ts"] = time.time()
+            if text:
+                tap_stats["last_text"] = text
+
+        posted = False
+        if text:
+            try:
+                _http_post_json(
+                    f"{RADAR_URL}/api/atc/caption",
+                    {"view": view_id, "station": station, "text": text, "label": label, "ts": time.time()},
+                )
+                posted = True
+            except Exception as exc:
+                self._send_json(502, {"ok": False, "text": text, "elapsed_ms": elapsed_ms, "error": str(exc)[:120]})
+                return
+        self._send_json(200, {"ok": True, "text": text, "posted": posted, "elapsed_ms": elapsed_ms})
 
 
 def main() -> None:

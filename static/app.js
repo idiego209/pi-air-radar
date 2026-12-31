@@ -164,6 +164,7 @@
     atcAudio: document.getElementById("atc-audio"),
     chkAtcEnabled: document.getElementById("chk-atc-enabled"),
     inputAtcStt: document.getElementById("input-atc-stt"),
+    inputAtcTap: document.getElementById("input-atc-tap"),
     inputAtcHl: document.getElementById("input-atc-hl"),
     atcSttStatus: document.getElementById("atc-stt-status"),
     btnAtcTest: document.getElementById("btn-atc-test"),
@@ -1698,6 +1699,7 @@
     const atc = cfg.atc || {};
     els.chkAtcEnabled.checked = atc.enabled !== false;
     els.inputAtcStt.value = atc.stt_url || "http://192.168.1.111:8090";
+    if (els.inputAtcTap) els.inputAtcTap.value = atc.tap_target || "auto";
     els.inputAtcHl.value = atc.highlight_sec != null ? atc.highlight_sec : 10;
     const streams = atc.streams || {};
     for (const vid of ["radar", "sfo_dep", "hnl", "hnl_dep"]) {
@@ -1987,6 +1989,7 @@
       atc: {
         enabled: els.chkAtcEnabled.checked,
         stt_url: els.inputAtcStt.value.trim(),
+        tap_target: els.inputAtcTap ? els.inputAtcTap.value : "auto",
         highlight_sec: Number(els.inputAtcHl.value || 10),
         streams: {
           radar: { label: (document.getElementById("input-atc-lbl-radar")?.value || "").trim(), url: (document.getElementById("input-atc-url-radar")?.value || "").trim() },
