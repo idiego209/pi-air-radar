@@ -186,12 +186,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "labels_mode": "auto",
     "filter_mode": "arrivals",
     "sfo_dep_radar": {
-        "station_name": "SFO DEPARTURES",
+        "station_name": "SFO LIVE",
         "airport_code": "SFO",
         "lat": 37.6190,
         "lon": -122.3750,
         "radius_nm": 2.2,
-        "filter_mode": "departures",
+        "filter_mode": "airport",
     },
     "hnl_radar": {
         "station_name": "HNL ARRIVALS",
@@ -202,12 +202,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "filter_mode": "arrivals",
     },
     "hnl_dep_radar": {
-        "station_name": "HNL DEPARTURES",
+        "station_name": "HNL LIVE",
         "airport_code": "HNL",
         "lat": 21.3178,
         "lon": -157.9235,
         "radius_nm": 2.4,
-        "filter_mode": "departures",
+        "filter_mode": "airport",
     },
     "carousel": {
         "enabled": True,
@@ -1226,7 +1226,7 @@ class RadarEngine:
             ac["trail"] = trails_copy.get(ac["hex"], [])
 
         if view_id == "dep":
-            phase_rank = {"T/O": 0, "DEP": 1, "TAXI": 2, "LND": 3, "APP": 4, "LVL": 5, "GATE": 6}
+            phase_rank = {"T/O": 0, "LND": 1, "DEP": 2, "APP": 3, "TAXI": 4, "LVL": 5, "GATE": 6}
             aircraft_copy.sort(key=lambda item: (phase_rank.get(item["flight_phase"], 7), item["dist_nm"]))
         else:
             aircraft_copy.sort(key=lambda item: (item["on_ground"], item["dist_nm"]))
@@ -1242,7 +1242,7 @@ class RadarEngine:
             stat_pool = aircraft_copy
         airborne = [ac for ac in stat_pool if not ac["on_ground"]]
         in_range = [ac for ac in stat_pool if ac["dist_nm"] <= sp["radius_nm"]]
-        moving = [ac for ac in stat_pool if ac["flight_phase"] in {"TAXI", "T/O", "DEP"}]
+        moving = [ac for ac in stat_pool if ac["flight_phase"] in {"TAXI", "T/O", "LND", "DEP", "APP"}]
         max_alt_ac = max((ac for ac in airborne if ac["alt_ft"] is not None), key=lambda a: a["alt_ft"], default=None)
         fastest_ac = max((ac for ac in airborne if ac["gs_kt"] is not None), key=lambda a: a["gs_kt"], default=None)
         emergencies = [ac for ac in stat_pool if ac["is_emergency"]]
@@ -1253,10 +1253,11 @@ class RadarEngine:
             if d <= sp["radius_nm"] * 1.4:
                 airports.append(dict(ap, dist_nm=round(d, 1)))
 
+        wp_limit_nm = max(18.0, sp["radius_nm"] * 2.4) if view_id == "dep" else sp["radius_nm"] * 1.45
         waypoints = []
         for wp in PRESET_WAYPOINTS:
             d = haversine_nm(sp["lat"], sp["lon"], wp["lat"], wp["lon"])
-            if d <= sp["radius_nm"] * 1.45:
+            if d <= wp_limit_nm:
                 waypoints.append(dict(wp, dist_nm=round(d, 1)))
 
         wx_state = self.weather.get_state()

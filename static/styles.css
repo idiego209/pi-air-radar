@@ -732,8 +732,8 @@ html, body {
 .phase-badge.phase-to { background: rgba(52, 211, 153, 0.2); color: #34d399; border-color: rgba(52, 211, 153, 0.5); }
 .phase-badge.phase-dep { background: rgba(34, 211, 238, 0.18); color: #22d3ee; border-color: rgba(34, 211, 238, 0.45); }
 .phase-badge.phase-taxi { background: rgba(250, 204, 21, 0.16); color: #facc15; border-color: rgba(250, 204, 21, 0.45); }
-.phase-badge.phase-app { background: rgba(52, 211, 153, 0.14); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); }
-.phase-badge.phase-lnd { background: rgba(251, 146, 60, 0.18); color: #fb923c; border-color: rgba(251, 146, 60, 0.45); }
+.phase-badge.phase-app { background: rgba(251, 146, 60, 0.2); color: #fb923c; border-color: rgba(251, 146, 60, 0.5); }
+.phase-badge.phase-lnd { background: rgba(249, 115, 22, 0.22); color: #fdba74; border-color: rgba(249, 115, 22, 0.55); }
 .phase-badge.phase-gate { background: rgba(100, 116, 139, 0.16); color: #94a3b8; border-color: rgba(100, 116, 139, 0.3); }
 .phase-badge.phase-rx { background: rgba(52, 211, 153, 0.25); color: #6ee7b7; border-color: #34d399; animation: pulse 1s ease-in-out infinite; }
 .flight-row.talking { background: rgba(16, 185, 129, 0.18); border-color: #34d399; box-shadow: 0 0 12px rgba(52, 211, 153, 0.32); }

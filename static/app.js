@@ -20,16 +20,16 @@
 
   const SLIDE_IDS = ["radar", "sfo_dep", "hnl", "hnl_dep", "weather", "space", "network", "unifi", "clock"];
   const RADAR_META = {
-    radar:   { station: "sfo", view: "arr", cfgKey: null,            layer: "dark", title: "SFO ARRIVALS",   ranges: [15, 35, 60, 100] },
-    sfo_dep: { station: "sfo", view: "dep", cfgKey: "sfo_dep_radar", layer: "sat",  title: "SFO DEPARTURES", ranges: [1.5, 2.2, 4, 8] },
-    hnl:     { station: "hnl", view: "arr", cfgKey: "hnl_radar",     layer: "dark", title: "HNL ARRIVALS",   ranges: [15, 35, 60, 100] },
-    hnl_dep: { station: "hnl", view: "dep", cfgKey: "hnl_dep_radar", layer: "sat",  title: "HNL DEPARTURES", ranges: [1.5, 2.4, 4, 8] },
+    radar:   { station: "sfo", view: "arr", cfgKey: null,            layer: "dark", title: "SFO ARRIVALS", ranges: [15, 35, 60, 100] },
+    sfo_dep: { station: "sfo", view: "dep", cfgKey: "sfo_dep_radar", layer: "sat",  title: "SFO LIVE",     ranges: [1.5, 2.2, 4, 8] },
+    hnl:     { station: "hnl", view: "arr", cfgKey: "hnl_radar",     layer: "dark", title: "HNL ARRIVALS", ranges: [15, 35, 60, 100] },
+    hnl_dep: { station: "hnl", view: "dep", cfgKey: "hnl_dep_radar", layer: "sat",  title: "HNL LIVE",     ranges: [1.5, 2.4, 4, 8] },
   };
   const SLIDE_TITLES = {
     radar: "APPROACH",
-    sfo_dep: "SURFACE · RUNWAYS",
+    sfo_dep: "ARR & DEP · RUNWAYS",
     hnl: "APPROACH",
-    hnl_dep: "SURFACE · RUNWAYS",
+    hnl_dep: "ARR & DEP · RUNWAYS",
     weather: "WEATHER & RAIN",
     space: "ORBIT & SPACE",
     network: "PI & NETWORK",
@@ -95,6 +95,8 @@
     atcStatus: null,
     atcHighlight: null,
     atcPulsePhase: 0,
+    surfaceZoomOverride: null,
+    surfaceAutoZoomPaused: false,
   };
   const RADAR_TARGET_FPS = 24;
   const RADAR_FRAME_MS = 1000 / RADAR_TARGET_FPS;
@@ -267,6 +269,8 @@
     const st = (state.data && state.data.station_id === meta.station && state.data.view === meta.view && state.data.station)
       || (meta.cfgKey ? (state.config[meta.cfgKey] || {}) : null);
     if (st) {
+      const baseR = st.radius_nm != null ? Number(st.radius_nm) : state.config.radius_nm;
+      const effR = (meta.view === "dep" && state.surfaceZoomOverride != null) ? state.surfaceZoomOverride : baseR;
       return {
         ...state.config,
         map_layer: st.map_layer || meta.layer,
@@ -275,7 +279,7 @@
         airport_code: st.airport_code || meta.station.toUpperCase(),
         lat: st.lat != null ? st.lat : state.config.lat,
         lon: st.lon != null ? st.lon : state.config.lon,
-        radius_nm: st.radius_nm != null ? Number(st.radius_nm) : state.config.radius_nm,
+        radius_nm: effR,
         filter_mode: st.filter_mode || state.config.filter_mode,
       };
     }
@@ -334,8 +338,8 @@
     if (phase === "T/O") return "#34d399";
     if (phase === "DEP") return "#22d3ee";
     if (phase === "TAXI") return "#facc15";
-    if (phase === "LND") return "#fb923c";
-    if (phase === "APP") return "#34d399";
+    if (phase === "LND") return "#f97316";
+    if (phase === "APP") return "#fb923c";
     if (phase === "GATE") return "#94a3b8";
     return "#60a5fa";
   }
@@ -530,6 +534,13 @@
       state.selectedHex = null;
       state.data = state.viewData[targetId] || null;
       state.atcHighlight = null;
+      const meta = currentRadarMeta(targetId);
+      if (meta.view === "dep") {
+        state.surfaceAutoZoomPaused = false;
+        state.surfaceZoomOverride = meta.ranges[0];
+      } else {
+        state.surfaceZoomOverride = null;
+      }
       resizeCanvas();
       updateProjectionScale();
       renderUI();
@@ -588,6 +599,19 @@
       const shouldAdvance = car.enabled && !state.carouselPaused && !state.nightOverrideActive && !settingsOpen && (car.screens || []).length > 1;
       if (shouldAdvance) {
         state.carouselElapsedMs += dtMs;
+        // Cycle zoomed surface views through 1.5 -> 2.2/2.4 -> 4 -> 8 NM across the 5m dwell (local only, zero config writes).
+        if (isSurfaceView() && !state.surfaceAutoZoomPaused) {
+          const ranges = currentRadarMeta().ranges || [];
+          if (ranges.length > 1) {
+            const zIdx = Math.min(ranges.length - 1, Math.floor((state.carouselElapsedMs / intervalMs) * ranges.length));
+            const desiredR = ranges[zIdx];
+            if (state.surfaceZoomOverride !== desiredR) {
+              state.surfaceZoomOverride = desiredR;
+              updateProjectionScale();
+              renderUI();
+            }
+          }
+        }
         const pct = Math.min(100, (state.carouselElapsedMs / intervalMs) * 100);
         els.dockProgressFill.style.width = `${pct.toFixed(1)}%`;
         const rem = Math.max(0, Math.ceil((intervalMs - state.carouselElapsedMs) / 1000));
@@ -693,7 +717,7 @@
       return;
     }
 
-    const size = (isSelected ? 1.25 : 1.0) * (surface ? 1.32 : 1.0);
+    const size = (isSelected ? 1.25 : 1.0) * (surface ? ((state.surfaceZoomOverride || 2.2) <= 2.5 ? 1.3 : 1.05) : 1.0);
     const hdgRad = toRad((ac.track != null ? ac.track : 0) - 90);
 
     if (isSelected || isClosest) {
@@ -887,7 +911,7 @@
     }
   }
 
-  function drawRunways(cfg) {
+  function drawRunways(cfg, occupiedBoxes) {
     const list = (state.data && state.data.runways) || [];
     if (!list.length) return;
     const pxPerNm = state.radiusPx / Math.max(0.5, cfg.radius_nm);
@@ -895,7 +919,7 @@
     for (const rwy of list) {
       const p1 = projectToCanvas(rwy.lat1, rwy.lon1, cfg);
       const p2 = projectToCanvas(rwy.lat2, rwy.lon2, cfg);
-      const wPx = Math.max(7, Math.min(20, (rwy.width_ft || 150) * pxPerFt * 1.6));
+      const wPx = Math.max(4, Math.min(22, (rwy.width_ft || 150) * pxPerFt * 1.6));
       const dx = p2.x - p1.x;
       const dy = p2.y - p1.y;
       const len = Math.hypot(dx, dy) || 1;
@@ -928,23 +952,29 @@
       ctx.beginPath(); ctx.moveTo(p1.x + ux * 8, p1.y + uy * 8); ctx.lineTo(p2.x - ux * 8, p2.y - uy * 8); ctx.stroke();
       ctx.setLineDash([]);
 
-      // Bold threshold labels pushed slightly outside each end
-      ctx.font = "700 10px ui-monospace, Menlo, monospace";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.lineJoin = "round";
-      ctx.lineWidth = 3;
-      const off = 16;
-      const lx1 = p1.x - ux * off;
-      const ly1 = p1.y - uy * off;
-      const lx2 = p2.x + ux * off;
-      const ly2 = p2.y + uy * off;
-      ctx.strokeStyle = "rgba(3, 8, 16, 0.92)";
-      ctx.strokeText(rwy.end1, lx1, ly1);
-      ctx.strokeText(rwy.end2, lx2, ly2);
-      ctx.fillStyle = "rgba(165, 243, 252, 0.95)";
-      ctx.fillText(rwy.end1, lx1, ly1);
-      ctx.fillText(rwy.end2, lx2, ly2);
+      if (len >= 95) {
+        // Bold threshold labels pushed slightly outside each end
+        ctx.font = "700 10px ui-monospace, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 3;
+        const off = 16;
+        const lx1 = p1.x - ux * off;
+        const ly1 = p1.y - uy * off;
+        const lx2 = p2.x + ux * off;
+        const ly2 = p2.y + uy * off;
+        ctx.strokeStyle = "rgba(3, 8, 16, 0.92)";
+        ctx.strokeText(rwy.end1, lx1, ly1);
+        ctx.strokeText(rwy.end2, lx2, ly2);
+        ctx.fillStyle = "rgba(165, 243, 252, 0.95)";
+        ctx.fillText(rwy.end1, lx1, ly1);
+        ctx.fillText(rwy.end2, lx2, ly2);
+        if (occupiedBoxes) {
+          occupiedBoxes.push({ x: lx1 - 14, y: ly1 - 7, w: 28, h: 14 });
+          occupiedBoxes.push({ x: lx2 - 14, y: ly2 - 7, w: 28, h: 14 });
+        }
+      }
       ctx.restore();
     }
   }
@@ -1009,14 +1039,15 @@
     }
 
     drawWeatherRadar(cfg);
+    const occupiedStatic = [];
     if (surface) {
-      drawRunways(cfg);
+      drawRunways(cfg, occupiedStatic);
       drawRadarRings(cfg);
+      drawWaypoints(cfg, occupiedStatic);
     } else {
       drawRadarRings(cfg);
       if (cfg.show_sweep) drawSweep();
 
-      const occupiedStatic = [];
       for (const ap of state.data.airports || []) {
         const p = projectToCanvas(ap.lat, ap.lon, cfg);
         if (p.x < -30 || p.x > state.width + 30 || p.y < -30 || p.y > state.height + 30) continue;
@@ -1313,6 +1344,7 @@
           '<span class="legend-item"><i style="background:#facc15"></i>TAXI</span>',
           '<span class="legend-item"><i style="background:#34d399"></i>T/O</span>',
           '<span class="legend-item"><i style="background:#22d3ee"></i>DEP</span>',
+          '<span class="legend-item"><i style="background:#fb923c"></i>APP</span>',
         ].join("");
       } else {
         els.scopeLegend.innerHTML = [
@@ -1328,7 +1360,7 @@
       els.metricLabelAirborne.textContent = isSurfaceView() ? "ACTIVE" : "AIRBORNE";
     }
     if (els.listTitleEl) {
-      els.listTitleEl.textContent = isSurfaceView() ? "SURFACE & DEPARTURES" : "INBOUND TRAFFIC";
+      els.listTitleEl.textContent = isSurfaceView() ? "ARRIVALS & DEPARTURES" : "INBOUND TRAFFIC";
     }
 
     const unitSuffix = cfg.units === "metric" ? "km" : "NM";
@@ -1385,6 +1417,9 @@
     }
 
     state.filteredAircraft = applyFilter(d.aircraft, cfg.filter_mode);
+    if (isSurfaceView()) {
+      els.statInRange.textContent = String(state.filteredAircraft.filter((ac) => ac.dist_nm <= cfg.radius_nm).length);
+    }
     const closestAir = state.filteredAircraft.find((ac) => !ac.on_ground);
     els.statClosest.textContent = closestAir ? fmtDist(closestAir.dist_nm, cfg.units) : "—";
 
@@ -1684,7 +1719,17 @@
 
   /* ---------- Event Wiring ---------- */
   for (const btn of els.rangeButtons) {
-    btn.addEventListener("click", () => patchStation({ radius_nm: Number(btn.dataset.range) }));
+    btn.addEventListener("click", () => {
+      const r = Number(btn.dataset.range);
+      if (isSurfaceView()) {
+        state.surfaceAutoZoomPaused = true;
+        state.surfaceZoomOverride = r;
+        updateProjectionScale();
+        renderUI();
+        return;
+      }
+      patchStation({ radius_nm: r });
+    });
   }
   els.btnMap.addEventListener("click", () => { if (state.config) patchConfig({ show_map: !state.config.show_map }); });
   els.btnSweep.addEventListener("click", () => { if (state.config) patchConfig({ show_sweep: !state.config.show_sweep }); });
@@ -1813,12 +1858,12 @@
       const resp = await fetch("/api/atc/stt-health", { cache: "no-store" });
       if (!resp.ok) return;
       const h = await resp.json();
-      if (!h.configured) {
-        els.atcSttStatus.textContent = "(not set)";
-        els.atcSttStatus.style.color = "#7ea0b4";
-      } else if (h.ok) {
+      if (h.ok) {
         els.atcSttStatus.textContent = `(Whisper ${h.model || "ready"})`;
         els.atcSttStatus.style.color = "#34d399";
+      } else if (h.configured === false) {
+        els.atcSttStatus.textContent = "(not set)";
+        els.atcSttStatus.style.color = "#7ea0b4";
       } else {
         els.atcSttStatus.textContent = "(offline)";
         els.atcSttStatus.style.color = "#facc15";
@@ -1991,6 +2036,13 @@
     const delta = e.deltaY > 0 ? step : -step;
     const next = Number(Math.max(minR, Math.min(maxR, cfg.radius_nm + delta)).toFixed(1));
     if (Math.abs(next - cfg.radius_nm) > 0.01) {
+      if (isDep) {
+        state.surfaceAutoZoomPaused = true;
+        state.surfaceZoomOverride = next;
+        updateProjectionScale();
+        renderUI();
+        return;
+      }
       if (meta.cfgKey) {
         state.config = { ...state.config, [meta.cfgKey]: { ...(state.config[meta.cfgKey] || {}), radius_nm: next } };
       } else {

@@ -504,9 +504,9 @@
       </div>
       <nav class="dock-pills" id="dock-pills" aria-label="Screens">
         <button type="button" class="dock-pill active" data-goto="radar">1 SFO ARR</button>
-        <button type="button" class="dock-pill" data-goto="sfo_dep">2 SFO DEP</button>
+        <button type="button" class="dock-pill" data-goto="sfo_dep">2 SFO LIVE</button>
         <button type="button" class="dock-pill" data-goto="hnl">3 HNL ARR</button>
-        <button type="button" class="dock-pill" data-goto="hnl_dep">4 HNL DEP</button>
+        <button type="button" class="dock-pill" data-goto="hnl_dep">4 HNL LIVE</button>
         <button type="button" class="dock-pill" data-goto="weather">5 WX</button>
         <button type="button" class="dock-pill" data-goto="space">6 SPACE</button>
         <button type="button" class="dock-pill" data-goto="network">7 NET</button>
@@ -630,7 +630,7 @@
                 <input id="input-dur-sfo" type="number" min="10" max="600" step="10">
               </div>
               <div class="field-group">
-                <label for="input-dur-sfo-dep">SFO Dep duration (s)</label>
+                <label for="input-dur-sfo-dep">SFO Live duration (s)</label>
                 <input id="input-dur-sfo-dep" type="number" min="10" max="600" step="10">
               </div>
             </div>
@@ -640,7 +640,7 @@
                 <input id="input-dur-hnl" type="number" min="10" max="600" step="10">
               </div>
               <div class="field-group">
-                <label for="input-dur-hnl-dep">HNL Dep duration (s)</label>
+                <label for="input-dur-hnl-dep">HNL Live duration (s)</label>
                 <input id="input-dur-hnl-dep" type="number" min="10" max="600" step="10">
               </div>
             </div>
@@ -648,9 +648,9 @@
               <label>Screens in Rotation</label>
               <div class="screen-checks">
                 <label class="check-row"><input type="checkbox" name="car-screen" value="radar"><span>SFO Arrivals</span></label>
-                <label class="check-row"><input type="checkbox" name="car-screen" value="sfo_dep"><span>SFO Departures</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="sfo_dep"><span>SFO Live (Arr &amp; Dep)</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="hnl"><span>HNL Arrivals</span></label>
-                <label class="check-row"><input type="checkbox" name="car-screen" value="hnl_dep"><span>HNL Departures</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="hnl_dep"><span>HNL Live (Arr &amp; Dep)</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="weather"><span>Weather &amp; Rain</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="space"><span>ISS &amp; Space Weather</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="network"><span>Pi &amp; Network</span></label>
