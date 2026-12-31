@@ -60,6 +60,13 @@ PRESET_AIRPORTS = [
     {"code": "STS", "name": "Sonoma County", "lat": 38.5090, "lon": -122.8129, "major": False},
     {"code": "MRY", "name": "Monterey Regional", "lat": 36.5870, "lon": -121.8429, "major": False},
     {"code": "SMF", "name": "Sacramento Intl", "lat": 38.6954, "lon": -121.5908, "major": True},
+    # Oahu / Hawaiian Islands
+    {"code": "HNL", "name": "Daniel K. Inouye Intl", "lat": 21.3187, "lon": -157.9225, "major": True},
+    {"code": "JRF", "name": "Kalaeloa / John Rodgers", "lat": 21.3071, "lon": -158.0704, "major": False},
+    {"code": "NGF", "name": "MCAS Kaneohe Bay", "lat": 21.4505, "lon": -157.7679, "major": False},
+    {"code": "HDH", "name": "Dillingham Airfield", "lat": 21.5795, "lon": -158.1973, "major": False},
+    {"code": "MKK", "name": "Molokai", "lat": 21.1528, "lon": -157.0964, "major": False},
+    {"code": "LNY", "name": "Lanai", "lat": 20.7856, "lon": -156.9514, "major": False},
     # Los Angeles
     {"code": "LAX", "name": "Los Angeles Intl", "lat": 33.9416, "lon": -118.4085, "major": True},
     {"code": "BUR", "name": "Hollywood Burbank", "lat": 34.2007, "lon": -118.3587, "major": True},
@@ -86,8 +93,47 @@ PRESET_AIRPORTS = [
     {"code": "ATL", "name": "Atlanta Intl", "lat": 33.6407, "lon": -84.4277, "major": True},
 ]
 
+# Verified FAA/ICAO navigation waypoints and VOR/VORTAC navaids for SFO & HNL scopes.
+PRESET_WAYPOINTS = [
+    # San Francisco (KSFO) VOR/VORTACs
+    {"code": "SAU", "name": "Sausalito VORTAC", "lat": 37.8553, "lon": -122.5230, "kind": "vor"},
+    {"code": "OSI", "name": "Woodside VORTAC", "lat": 37.3925, "lon": -122.2813, "kind": "vor"},
+    {"code": "PYE", "name": "Point Reyes VOR/DME", "lat": 38.0798, "lon": -122.8678, "kind": "vor"},
+    # San Francisco (KSFO) approach / arrival / departure fixes
+    {"code": "AXMUL", "name": "RWY 28R FAF", "lat": 37.5715, "lon": -122.2572, "kind": "fix"},
+    {"code": "CEPIN", "name": "RWY 28R IF", "lat": 37.5359, "lon": -122.1729, "kind": "fix"},
+    {"code": "MENLO", "name": "Peninsula Arrival Fix", "lat": 37.4637, "lon": -122.1537, "kind": "fix"},
+    {"code": "EDDYY", "name": "SERFR Approach Fix", "lat": 37.3749, "lon": -122.1188, "kind": "fix"},
+    {"code": "DUMBA", "name": "Dumbarton IAF", "lat": 37.3875, "lon": -122.0156, "kind": "fix"},
+    {"code": "ARCHI", "name": "RWY 28R IAF", "lat": 37.4908, "lon": -121.8756, "kind": "fix"},
+    {"code": "FAITH", "name": "Down-the-Bay IAF", "lat": 37.4012, "lon": -121.8619, "kind": "fix"},
+    {"code": "BERKS", "name": "ALWYS STAR Fix", "lat": 37.8608, "lon": -122.2117, "kind": "fix"},
+    {"code": "BDEGA", "name": "BDEGA STAR Fix", "lat": 37.8231, "lon": -122.5922, "kind": "fix"},
+    {"code": "STINS", "name": "Coastal Arrival Fix", "lat": 37.8233, "lon": -122.7567, "kind": "fix"},
+    {"code": "TRUKN", "name": "Departure Fix NE", "lat": 37.7176, "lon": -122.2146, "kind": "fix"},
+    {"code": "WESLA", "name": "Departure Fix Bay", "lat": 37.6900, "lon": -122.2683, "kind": "fix"},
+    {"code": "BOLDR", "name": "Big Sur STAR Fix", "lat": 37.1708, "lon": -122.0761, "kind": "fix"},
+    {"code": "MOVDD", "name": "East Arrival Fix", "lat": 37.6614, "lon": -121.4482, "kind": "fix"},
+    # Honolulu (PHNL) VOR/VORTACs
+    {"code": "CKH", "name": "Koko Head VORTAC", "lat": 21.2653, "lon": -157.7031, "kind": "vor"},
+    {"code": "MKK", "name": "Molokai VORTAC", "lat": 21.1383, "lon": -157.1667, "kind": "vor"},
+    {"code": "LNY", "name": "Lanai VORTAC", "lat": 20.7856, "lon": -156.9514, "kind": "vor"},
+    {"code": "LIH", "name": "Lihue VORTAC", "lat": 21.9761, "lon": -159.3389, "kind": "vor"},
+    {"code": "SOK", "name": "South Kauai VORTAC", "lat": 21.9000, "lon": -159.5283, "kind": "vor"},
+    # Honolulu (PHNL) approach / arrival / enroute fixes
+    {"code": "EWABE", "name": "RWY 08L Outer Marker", "lat": 21.3253, "lon": -158.0489, "kind": "fix"},
+    {"code": "SHIGI", "name": "West Airway Fix", "lat": 21.3042, "lon": -158.1715, "kind": "fix"},
+    {"code": "ALANA", "name": "South Arrival Fix", "lat": 21.0753, "lon": -157.9391, "kind": "fix"},
+    {"code": "BAMBO", "name": "Northeast Fix", "lat": 21.4165, "lon": -157.5100, "kind": "fix"},
+    {"code": "BOOKE", "name": "BOOKE Eight STAR", "lat": 21.4631, "lon": -158.4498, "kind": "fix"},
+    {"code": "OPACA", "name": "OPACA Four STAR", "lat": 20.9389, "lon": -158.2374, "kind": "fix"},
+    {"code": "JULLE", "name": "JULLE Five STAR", "lat": 20.9599, "lon": -157.5765, "kind": "fix"},
+    {"code": "SAKKI", "name": "SAKKI Five STAR", "lat": 20.9318, "lon": -157.4883, "kind": "fix"},
+]
+
 STATION_PRESETS = [
     {"id": "sfo", "label": "San Francisco (SFO)", "station": "SFO RADAR", "lat": 37.6190, "lon": -122.3750, "radius_nm": 35},
+    {"id": "hnl", "label": "Honolulu (HNL)", "station": "HNL RADAR", "lat": 21.3187, "lon": -157.9225, "radius_nm": 35},
     {"id": "lax", "label": "Los Angeles (LAX)", "station": "LAX RADAR", "lat": 33.9416, "lon": -118.4085, "radius_nm": 35},
     {"id": "jfk", "label": "New York (JFK/LGA/EWR)", "station": "NYC RADAR", "lat": 40.7128, "lon": -73.9352, "radius_nm": 35},
     {"id": "ord", "label": "Chicago (ORD)", "station": "ORD RADAR", "lat": 41.9742, "lon": -87.9073, "radius_nm": 35},
@@ -95,11 +141,18 @@ STATION_PRESETS = [
     {"id": "dfw", "label": "Dallas (DFW)", "station": "DFW RADAR", "lat": 32.8998, "lon": -97.0403, "radius_nm": 35},
 ]
 
-VALID_SCREENS = ("radar", "weather", "space", "network", "unifi", "clock")
+VALID_SCREENS = ("radar", "hnl", "weather", "space", "network", "unifi", "clock")
+VALID_FILTER_MODES = ("airport", "all", "airborne", "commercial", "ga_heli")
 TIME_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+AIRPORT_CODE_ALIASES: dict[str, set[str]] = {
+    "SFO": {"SFO", "KSFO"},
+    "HNL": {"HNL", "PHNL"},
+}
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "station_name": "SFO RADAR",
+    "airport_code": "SFO",
     "lat": 37.6190,
     "lon": -122.3750,
     "radius_nm": 35,
@@ -108,12 +161,26 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "show_map": True,
     "show_sweep": True,
     "show_trails": True,
+    "show_weather_radar": True,
+    "show_waypoints": True,
     "labels_mode": "auto",
-    "filter_mode": "airborne",
+    "filter_mode": "airport",
+    "hnl_radar": {
+        "station_name": "HNL RADAR",
+        "airport_code": "HNL",
+        "lat": 21.3187,
+        "lon": -157.9225,
+        "radius_nm": 35,
+        "filter_mode": "airborne",
+    },
     "carousel": {
         "enabled": True,
         "interval_sec": 40,
-        "screens": ["radar", "weather", "space", "network", "unifi", "clock"],
+        "screen_durations": {
+            "radar": 300,
+            "hnl": 300,
+        },
+        "screens": ["radar", "hnl", "weather", "space", "network", "unifi", "clock"],
         "night_schedule_enabled": True,
         "night_start": "22:30",
         "night_end": "06:30",
@@ -208,9 +275,12 @@ def safe_int(value: Any) -> int | None:
 
 def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) -> dict[str, Any]:
     src = DEFAULT_CONFIG if base is None else base
+    src_car = src.get("carousel") or {}
+    merged_durs = dict(DEFAULT_CONFIG["carousel"]["screen_durations"], **(src_car.get("screen_durations") or {}))
     cfg: dict[str, Any] = {
         **src,
-        "carousel": dict(DEFAULT_CONFIG["carousel"], **(src.get("carousel") or {})),
+        "hnl_radar": dict(DEFAULT_CONFIG["hnl_radar"], **(src.get("hnl_radar") or {})),
+        "carousel": {**dict(DEFAULT_CONFIG["carousel"], **src_car), "screen_durations": merged_durs},
         "unifi": dict(DEFAULT_CONFIG["unifi"], **(src.get("unifi") or {})),
         "weather_location": dict(DEFAULT_CONFIG["weather_location"], **(src.get("weather_location") or {})),
         "nest": dict(DEFAULT_CONFIG["nest"], **(src.get("nest") or {})),
@@ -220,6 +290,10 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
         name = str(raw["station_name"]).strip()[:32]
         if name:
             cfg["station_name"] = name
+    if "airport_code" in raw:
+        code = str(raw["airport_code"]).strip().upper()[:4]
+        if code:
+            cfg["airport_code"] = code
     if "lat" in raw:
         lat = safe_float(raw["lat"])
         if lat is None or not (-85.0 <= lat <= 85.0):
@@ -242,13 +316,28 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
         if interval is None or not (5 <= interval <= 60):
             raise ValueError("Poll interval must be between 5 and 60 seconds.")
         cfg["poll_interval_sec"] = interval
-    for key in ("show_map", "show_sweep", "show_trails"):
+    for key in ("show_map", "show_sweep", "show_trails", "show_weather_radar", "show_waypoints"):
         if key in raw:
             cfg[key] = bool(raw[key])
     if "labels_mode" in raw and raw["labels_mode"] in {"auto", "all", "off"}:
         cfg["labels_mode"] = raw["labels_mode"]
-    if "filter_mode" in raw and raw["filter_mode"] in {"all", "airborne", "commercial", "ga_heli"}:
+    if "filter_mode" in raw and raw["filter_mode"] in VALID_FILTER_MODES:
         cfg["filter_mode"] = raw["filter_mode"]
+
+    if isinstance(raw.get("hnl_radar"), dict):
+        h_raw = raw["hnl_radar"]
+        hnl = cfg["hnl_radar"]
+        if "station_name" in h_raw:
+            name = str(h_raw["station_name"]).strip()[:32]
+            if name:
+                hnl["station_name"] = name
+        if "radius_nm" in h_raw:
+            hr = safe_int(h_raw["radius_nm"])
+            if hr is None or not (5 <= hr <= 250):
+                raise ValueError("HNL radius must be between 5 and 250 NM.")
+            hnl["radius_nm"] = hr
+        if "filter_mode" in h_raw and h_raw["filter_mode"] in VALID_FILTER_MODES:
+            hnl["filter_mode"] = h_raw["filter_mode"]
 
     if isinstance(raw.get("carousel"), dict):
         c_raw = raw["carousel"]
@@ -258,9 +347,22 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
                 car[key] = bool(c_raw[key])
         if "interval_sec" in c_raw:
             iv = safe_int(c_raw["interval_sec"])
-            if iv is None or not (10 <= iv <= 300):
-                raise ValueError("Carousel interval must be between 10 and 300 seconds.")
+            if iv is None or not (10 <= iv <= 600):
+                raise ValueError("Carousel interval must be between 10 and 600 seconds.")
             car["interval_sec"] = iv
+        if isinstance(c_raw.get("screen_durations"), dict):
+            durs = dict(car.get("screen_durations") or {})
+            for sid, sval in c_raw["screen_durations"].items():
+                if str(sid) not in VALID_SCREENS:
+                    continue
+                if sval in (None, ""):
+                    durs.pop(str(sid), None)
+                    continue
+                dv = safe_int(sval)
+                if dv is None or not (10 <= dv <= 600):
+                    raise ValueError(f"Duration for {sid} must be between 10 and 600 seconds.")
+                durs[str(sid)] = dv
+            car["screen_durations"] = durs
         if "night_brightness" in c_raw:
             br = safe_int(c_raw["night_brightness"])
             if br is None or not (15 <= br <= 100):
@@ -366,9 +468,14 @@ def normalize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) ->
 def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """Strip secret UniFi API key before returning config over HTTP."""
     uni = cfg.get("unifi") or {}
+    car = cfg.get("carousel") or DEFAULT_CONFIG["carousel"]
     return {
         **cfg,
-        "carousel": dict(cfg.get("carousel") or DEFAULT_CONFIG["carousel"]),
+        "hnl_radar": dict(DEFAULT_CONFIG["hnl_radar"], **(cfg.get("hnl_radar") or {})),
+        "carousel": {
+            **dict(DEFAULT_CONFIG["carousel"], **car),
+            "screen_durations": dict(DEFAULT_CONFIG["carousel"]["screen_durations"], **(car.get("screen_durations") or {})),
+        },
         "unifi": {
             "enabled": bool(uni.get("enabled")),
             "url": uni.get("url") or "",
@@ -377,6 +484,42 @@ def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
             "has_api_key": bool(uni.get("api_key")),
         },
     }
+
+
+def _airport_aliases(code: str) -> set[str]:
+    up = str(code or "").strip().upper()
+    if not up:
+        return set()
+    if up in AIRPORT_CODE_ALIASES:
+        return AIRPORT_CODE_ALIASES[up]
+    return {up, f"K{up}", f"P{up}"}
+
+
+def _is_airport_traffic(ac: dict[str, Any], airport_code: str) -> bool:
+    """True when an aircraft's origin/destination matches the station airport, or is on-field."""
+    aliases = _airport_aliases(airport_code)
+    if not aliases:
+        return True
+    route = ac.get("route")
+    if isinstance(route, dict):
+        orig = route.get("origin") or {}
+        dest = route.get("destination") or {}
+        codes = {
+            str(orig.get("iata") or "").upper(),
+            str(orig.get("icao") or "").upper(),
+            str(dest.get("iata") or "").upper(),
+            str(dest.get("icao") or "").upper(),
+        }
+        codes.discard("")
+        if codes:
+            return bool(codes & aliases)
+    # Fallback only for aircraft literally on or lifting off from the station field.
+    dist_nm = safe_float(ac.get("dist_nm"))
+    alt_ft = ac.get("alt_ft")
+    if dist_nm is not None and dist_nm <= 1.8 and ac.get("ac_class") not in {"ga", "heli"}:
+        if ac.get("on_ground") or alt_ft is None or alt_ft <= 2000:
+            return True
+    return False
 
 
 class RouteCache:
@@ -500,10 +643,11 @@ class TileCache:
 
 
 class RadarEngine:
-    """Manages configuration, live ADS-B polling, flight trails, and route enrichment."""
+    """Manages configuration, dual-station ADS-B polling (SFO + HNL), trails, and route enrichment."""
 
     MAX_TRAIL_POINTS = 28
     TRAIL_EXPIRE_SEC = 180
+    STATION_IDS = ("sfo", "hnl")
 
     def __init__(self, data_dir: pathlib.Path) -> None:
         self.data_dir = data_dir
@@ -514,19 +658,12 @@ class RadarEngine:
 
         self._lock = threading.Lock()
         self._config = self._load_config()
-        self._aircraft_by_hex: dict[str, dict[str, Any]] = {}
-        self._trails: dict[str, collections.deque[list[float]]] = {}
-        self._last_seen_ts: dict[str, float] = {}
-        self._route_queue: queue.Queue[str] = queue.Queue(maxsize=256)
+        self._active_station = "sfo"
+        self._stations: dict[str, dict[str, Any]] = {sid: self._new_station_state() for sid in self.STATION_IDS}
+        self._route_queue: queue.Queue[str] = queue.Queue(maxsize=384)
         self._queued_callsigns: set[str] = set()
         self._in_flight_lock = threading.Lock()
 
-        self._last_poll_ok: float | None = None
-        self._last_poll_attempt: float | None = None
-        self._last_error: str | None = None
-        self._feed_status = "starting"
-        self._poll_count = 0
-        self._no_pos_count = 0
         self._poll_event = threading.Event()
         self._stop_event = threading.Event()
         self._backoff_sec = 0.0
@@ -537,6 +674,47 @@ class RadarEngine:
         self.space = SpaceCollector(self.get_config, self._stop_event)
         self.network = NetworkCollector(self.get_config, self._stop_event)
         self.nest = NestManager(self.data_dir, self.get_config, self._stop_event)
+
+    @staticmethod
+    def _new_station_state() -> dict[str, Any]:
+        return {
+            "aircraft": {},
+            "trails": {},
+            "last_seen": {},
+            "last_poll_ok": None,
+            "last_poll_attempt": None,
+            "last_error": None,
+            "feed_status": "starting",
+            "poll_count": 0,
+            "no_pos_count": 0,
+        }
+
+    @staticmethod
+    def _normalize_station_id(station: str | None) -> str:
+        sid = str(station or "sfo").strip().lower()
+        return sid if sid in ("sfo", "hnl") else "sfo"
+
+    def _station_params(self, cfg: dict[str, Any], station_id: str) -> dict[str, Any]:
+        if station_id == "hnl":
+            h = cfg.get("hnl_radar") or DEFAULT_CONFIG["hnl_radar"]
+            return {
+                "id": "hnl",
+                "station_name": h.get("station_name") or "HNL RADAR",
+                "airport_code": h.get("airport_code") or "HNL",
+                "lat": float(h.get("lat", 21.3187)),
+                "lon": float(h.get("lon", -157.9225)),
+                "radius_nm": int(h.get("radius_nm", 35)),
+                "filter_mode": h.get("filter_mode") or "airborne",
+            }
+        return {
+            "id": "sfo",
+            "station_name": cfg.get("station_name") or "SFO RADAR",
+            "airport_code": cfg.get("airport_code") or "SFO",
+            "lat": float(cfg["lat"]),
+            "lon": float(cfg["lon"]),
+            "radius_nm": int(cfg["radius_nm"]),
+            "filter_mode": cfg.get("filter_mode") or "airport",
+        }
 
     def start(self) -> None:
         self._poller_thread.start()
@@ -558,7 +736,7 @@ class RadarEngine:
                     return normalize_config(loaded)
             except (OSError, json.JSONDecodeError, ValueError) as exc:
                 print(f"[warn] Ignoring invalid config.json: {exc}", file=sys.stderr)
-        cfg = dict(DEFAULT_CONFIG)
+        cfg = json.loads(json.dumps(DEFAULT_CONFIG))
         self._save_config(cfg)
         return cfg
 
@@ -578,6 +756,7 @@ class RadarEngine:
     def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             old_lat, old_lon, old_r = self._config["lat"], self._config["lon"], self._config["radius_nm"]
+            old_hnl_r = int((self._config.get("hnl_radar") or {}).get("radius_nm", 35))
             old_wl = dict(self._config.get("weather_location") or {})
             updated = normalize_config(patch, base=self._config)
             self._config = updated
@@ -585,8 +764,9 @@ class RadarEngine:
             moved_center = abs(updated["lat"] - old_lat) > 0.01 or abs(updated["lon"] - old_lon) > 0.01
             wx_changed = moved_center or (updated.get("weather_location") != old_wl)
             if moved_center:
-                self._trails.clear()
-            if moved_center or updated["radius_nm"] > old_r:
+                self._stations["sfo"]["trails"].clear()
+            new_hnl_r = int((updated.get("hnl_radar") or {}).get("radius_nm", 35))
+            if moved_center or updated["radius_nm"] > old_r or new_hnl_r > old_hnl_r:
                 self._poll_event.set()
         if wx_changed:
             self.weather.notify_location_changed()
@@ -614,27 +794,31 @@ class RadarEngine:
             payload = json.loads(resp.read().decode("utf-8"))
         return payload.get("ac") or payload.get("aircraft") or []
 
-    def _poll_once(self) -> None:
+    def _poll_station(self, station_id: str) -> None:
         cfg = self.get_config()
-        lat0, lon0, radius_nm = cfg["lat"], cfg["lon"], cfg["radius_nm"]
+        sp = self._station_params(cfg, station_id)
+        lat0, lon0, radius_nm = sp["lat"], sp["lon"], sp["radius_nm"]
         # Query slightly past the ring so edge targets don't pop in/out abruptly.
         query_dist = min(250, int(math.ceil(radius_nm * 1.15)))
         now = time.time()
         with self._lock:
-            self._last_poll_attempt = now
+            st = self._stations[station_id]
+            st["last_poll_attempt"] = now
 
         try:
             raw_list = self._fetch_adsb(lat0, lon0, query_dist)
         except urllib.error.HTTPError as exc:
             with self._lock:
-                self._last_error = f"HTTP {exc.code} from adsb.fi"
-                self._feed_status = "stale" if self._last_poll_ok else "error"
-            self._backoff_sec = 20.0 if exc.code == 429 else min(30.0, max(5.0, self._backoff_sec * 1.5))
+                st = self._stations[station_id]
+                st["last_error"] = f"HTTP {exc.code} from adsb.fi"
+                st["feed_status"] = "stale" if st["last_poll_ok"] else "error"
+            self._backoff_sec = 22.0 if exc.code == 429 else min(30.0, max(5.0, self._backoff_sec * 1.5))
             return
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
             with self._lock:
-                self._last_error = str(exc)[:120]
-                self._feed_status = "stale" if self._last_poll_ok else "error"
+                st = self._stations[station_id]
+                st["last_error"] = str(exc)[:120]
+                st["feed_status"] = "stale" if st["last_poll_ok"] else "error"
             self._backoff_sec = min(30.0, max(4.0, self._backoff_sec * 1.5))
             return
 
@@ -660,7 +844,6 @@ class RadarEngine:
             if alt_ft is None:
                 alt_ft = alt_geom_ft
             elif not on_ground and alt_ft < 0:
-                # High barometric pressure can push uncorrected pressure altitude below 0 near sea level.
                 alt_ft = alt_geom_ft if (alt_geom_ft is not None and alt_geom_ft >= 0) else 0
 
             callsign = str(raw.get("flight") or "").strip().upper()
@@ -689,7 +872,7 @@ class RadarEngine:
             ac_class = classify_aircraft(raw)
             is_commercial = bool(CALLSIGN_ROUTE_RE.match(callsign)) and ac_class in {"heavy", "airliner", "jet", "unknown"}
 
-            if callsign and is_commercial:
+            if callsign and CALLSIGN_ROUTE_RE.match(callsign):
                 closest_for_enrich.append((dst, callsign))
 
             updated_aircraft[hx] = {
@@ -703,7 +886,7 @@ class RadarEngine:
                 "lat": round(lat, 5),
                 "lon": round(lon, 5),
                 "alt_ft": alt_ft,
-                "alt_geom_ft": safe_int(raw.get("alt_geom")),
+                "alt_geom_ft": alt_geom_ft,
                 "on_ground": on_ground,
                 "gs_kt": round(gs, 1) if gs is not None else None,
                 "track": round(track, 1) if track is not None else None,
@@ -720,47 +903,67 @@ class RadarEngine:
                 "source_ts": now,
             }
 
-        # Update trails under lock.
         with self._lock:
+            st = self._stations[station_id]
+            trails = st["trails"]
+            last_seen = st["last_seen"]
             for hx, ac in updated_aircraft.items():
-                dq = self._trails.setdefault(hx, collections.deque(maxlen=self.MAX_TRAIL_POINTS))
+                dq = trails.setdefault(hx, collections.deque(maxlen=self.MAX_TRAIL_POINTS))
                 alt_val = ac["alt_ft"] if ac["alt_ft"] is not None else -1
                 if not dq or haversine_nm(dq[-1][0], dq[-1][1], ac["lat"], ac["lon"]) > 0.04:
                     dq.append([ac["lat"], ac["lon"], alt_val, round(now, 1)])
-                self._last_seen_ts[hx] = now
+                last_seen[hx] = now
 
-            expired = [hx for hx, ts in self._last_seen_ts.items() if now - ts > self.TRAIL_EXPIRE_SEC]
+            expired = [hx for hx, ts in last_seen.items() if now - ts > self.TRAIL_EXPIRE_SEC]
             for hx in expired:
-                self._last_seen_ts.pop(hx, None)
-                self._trails.pop(hx, None)
+                last_seen.pop(hx, None)
+                trails.pop(hx, None)
 
-            self._aircraft_by_hex = updated_aircraft
-            self._no_pos_count = no_pos
-            self._last_poll_ok = now
-            self._last_error = None
-            self._feed_status = "live"
-            self._poll_count += 1
+            st["aircraft"] = updated_aircraft
+            st["no_pos_count"] = no_pos
+            st["last_poll_ok"] = now
+            st["last_error"] = None
+            st["feed_status"] = "live"
+            st["poll_count"] += 1
 
-        # Enqueue top 20 closest commercial callsigns for route lookup.
+        # Enqueue top 40 closest callsigns for fast route resolution (essential for SFO-only mode).
         closest_for_enrich.sort(key=lambda item: item[0])
-        for _, cs in closest_for_enrich[:20]:
+        for _, cs in closest_for_enrich[:40]:
             self._queue_route_lookup(cs)
 
     def _poll_loop(self) -> None:
         last_request_ts = 0.0
         while not self._stop_event.is_set():
-            # Strictly respect adsb.fi public rate limit (>= 2.5s between requests even on config changes).
+            cfg = self.get_config()
+            active_iv = max(6.0, float(cfg.get("poll_interval_sec") or 8))
+            bg_iv = max(32.0, active_iv * 4.0)
+            now = time.time()
+            with self._lock:
+                active = self._active_station
+                candidates = []
+                for sid in self.STATION_IDS:
+                    last_att = self._stations[sid]["last_poll_attempt"] or 0.0
+                    iv = active_iv if sid == active else bg_iv
+                    due_at = last_att + iv
+                    candidates.append((due_at, 0 if sid == active else 1, sid))
+            candidates.sort()
+            due_at, _, target_sid = candidates[0]
+
+            wait_due = max(0.0, due_at - now) + self._backoff_sec
+            if wait_due > 0.05:
+                self._poll_event.wait(timeout=wait_due)
+                self._poll_event.clear()
+                if self._stop_event.is_set():
+                    break
+
+            # Strictly respect adsb.fi public rate limit (>= 4.0s between any two station requests).
             since = time.monotonic() - last_request_ts
-            if last_request_ts > 0 and since < 2.5:
-                self._stop_event.wait(timeout=2.5 - since)
+            if last_request_ts > 0 and since < 4.0:
+                self._stop_event.wait(timeout=4.0 - since)
                 if self._stop_event.is_set():
                     break
             last_request_ts = time.monotonic()
-            self._poll_once()
-            cfg = self.get_config()
-            wait_sec = max(5.0, float(cfg["poll_interval_sec"])) + self._backoff_sec
-            self._poll_event.wait(timeout=wait_sec)
-            self._poll_event.clear()
+            self._poll_station(target_sid)
 
     def _fetch_route(self, callsign: str) -> dict[str, Any] | None:
         url = ADSBDB_CALLSIGN_URL.format(callsign=urllib.parse.quote(callsign))
@@ -821,19 +1024,27 @@ class RadarEngine:
                 with self._in_flight_lock:
                     self._queued_callsigns.discard(callsign)
 
-    def get_state(self) -> dict[str, Any]:
+    def get_state(self, station: str | None = None) -> dict[str, Any]:
+        sid = self._normalize_station_id(station)
         now = time.time()
         with self._lock:
+            if sid != self._active_station:
+                self._active_station = sid
+                if (self._stations[sid]["last_poll_attempt"] or 0.0) < now - 8.0:
+                    self._poll_event.set()
             cfg = dict(self._config)
-            aircraft_copy = [dict(ac) for ac in self._aircraft_by_hex.values()]
-            trails_copy = {hx: list(dq) for hx, dq in self._trails.items()}
-            last_ok = self._last_poll_ok
-            last_err = self._last_error
-            status = self._feed_status
-            no_pos = self._no_pos_count
-            poll_count = self._poll_count
+            st = self._stations[sid]
+            aircraft_copy = [dict(ac) for ac in st["aircraft"].values()]
+            trails_copy = {hx: list(dq) for hx, dq in st["trails"].items()}
+            last_ok = st["last_poll_ok"]
+            last_err = st["last_error"]
+            status = st["feed_status"]
+            no_pos = st["no_pos_count"]
+            poll_count = st["poll_count"]
 
-        if last_ok and now - last_ok > max(30.0, cfg["poll_interval_sec"] * 3.5):
+        sp = self._station_params(cfg, sid)
+        ap_code = sp["airport_code"]
+        if last_ok and now - last_ok > max(30.0, cfg["poll_interval_sec"] * 4.5):
             status = "stale"
 
         for ac in aircraft_copy:
@@ -842,26 +1053,39 @@ class RadarEngine:
                 _, route = self.route_cache.get(cs)
                 if route:
                     ac["route"] = route
+            ac["is_home_airport_traffic"] = _is_airport_traffic(ac, ap_code)
             ac["trail"] = trails_copy.get(ac["hex"], [])
 
         aircraft_copy.sort(key=lambda item: (item["on_ground"], item["dist_nm"]))
 
-        airborne = [ac for ac in aircraft_copy if not ac["on_ground"]]
-        in_range = [ac for ac in aircraft_copy if ac["dist_nm"] <= cfg["radius_nm"]]
+        stat_pool = [ac for ac in aircraft_copy if ac["is_home_airport_traffic"]] if sp["filter_mode"] == "airport" else aircraft_copy
+        airborne = [ac for ac in stat_pool if not ac["on_ground"]]
+        in_range = [ac for ac in stat_pool if ac["dist_nm"] <= sp["radius_nm"]]
         max_alt_ac = max((ac for ac in airborne if ac["alt_ft"] is not None), key=lambda a: a["alt_ft"], default=None)
         fastest_ac = max((ac for ac in airborne if ac["gs_kt"] is not None), key=lambda a: a["gs_kt"], default=None)
-        emergencies = [ac for ac in aircraft_copy if ac["is_emergency"]]
+        emergencies = [ac for ac in stat_pool if ac["is_emergency"]]
 
         airports = []
         for ap in PRESET_AIRPORTS:
-            d = haversine_nm(cfg["lat"], cfg["lon"], ap["lat"], ap["lon"])
-            if d <= cfg["radius_nm"] * 1.4:
+            d = haversine_nm(sp["lat"], sp["lon"], ap["lat"], ap["lon"])
+            if d <= sp["radius_nm"] * 1.4:
                 airports.append(dict(ap, dist_nm=round(d, 1)))
+
+        waypoints = []
+        for wp in PRESET_WAYPOINTS:
+            d = haversine_nm(sp["lat"], sp["lon"], wp["lat"], wp["lon"])
+            if d <= sp["radius_nm"] * 1.45:
+                waypoints.append(dict(wp, dist_nm=round(d, 1)))
+
+        wx_state = self.weather.get_state()
+        rain_frames = ((wx_state.get("rain") or {}).get("frames")) or []
 
         return {
             "server_time": now,
             "server_iso": dt.datetime.now(dt.timezone.utc).isoformat(),
             "hostname": socket.gethostname(),
+            "station_id": sid,
+            "station": sp,
             "config": public_config(cfg),
             "presets": STATION_PRESETS,
             "feed": {
@@ -873,10 +1097,11 @@ class RadarEngine:
                 "no_pos_count": no_pos,
             },
             "stats": {
-                "total": len(aircraft_copy),
+                "total": len(stat_pool),
+                "all_total": len(aircraft_copy),
                 "in_range": len(in_range),
                 "airborne": len(airborne),
-                "on_ground": len(aircraft_copy) - len(airborne),
+                "on_ground": len(stat_pool) - len(airborne),
                 "emergencies": len(emergencies),
                 "max_alt_ft": max_alt_ac["alt_ft"] if max_alt_ac else None,
                 "max_alt_callsign": (max_alt_ac["callsign"] or max_alt_ac["reg"] or max_alt_ac["hex"].upper()) if max_alt_ac else None,
@@ -884,19 +1109,26 @@ class RadarEngine:
                 "max_gs_callsign": (fastest_ac["callsign"] or fastest_ac["reg"] or fastest_ac["hex"].upper()) if fastest_ac else None,
             },
             "airports": airports,
+            "waypoints": waypoints,
+            "rain_frames": rain_frames,
             "aircraft": aircraft_copy,
         }
 
-    def get_aircraft(self, hx: str) -> dict[str, Any] | None:
+    def get_aircraft(self, hx: str, station: str | None = None) -> dict[str, Any] | None:
         hx = hx.strip().lower()
         if not HEX_RE.match(hx):
             return None
+        sids = (self._normalize_station_id(station),) if station else self.STATION_IDS
+        out = None
         with self._lock:
-            ac = self._aircraft_by_hex.get(hx)
-            if not ac:
-                return None
-            out = dict(ac)
-            out["trail"] = list(self._trails.get(hx, []))
+            for sid in sids:
+                ac = self._stations[sid]["aircraft"].get(hx)
+                if ac:
+                    out = dict(ac)
+                    out["trail"] = list(self._stations[sid]["trails"].get(hx, []))
+                    break
+        if not out:
+            return None
         cs = out.get("callsign") or ""
         if cs and CALLSIGN_ROUTE_RE.match(cs):
             cached, route = self.route_cache.get(cs)
@@ -910,9 +1142,11 @@ class RadarEngine:
         with self._lock:
             return {
                 "ok": True,
-                "status": self._feed_status,
-                "aircraft_count": len(self._aircraft_by_hex),
-                "last_poll_ok": self._last_poll_ok,
+                "status": self._stations["sfo"]["feed_status"],
+                "aircraft_count": len(self._stations["sfo"]["aircraft"]),
+                "hnl_aircraft_count": len(self._stations["hnl"]["aircraft"]),
+                "last_poll_ok": self._stations["sfo"]["last_poll_ok"],
+                "hnl_last_poll_ok": self._stations["hnl"]["last_poll_ok"],
             }
 
 
@@ -949,7 +1183,9 @@ def make_handler(engine: RadarEngine):
                 self._send_json(200, engine.health())
                 return
             if path == "/api/state":
-                self._send_json(200, engine.get_state())
+                qs = urllib.parse.parse_qs(parsed.query)
+                station = (qs.get("station") or ["sfo"])[0]
+                self._send_json(200, engine.get_state(station))
                 return
             if path == "/api/weather":
                 self._send_json(200, engine.weather.get_state())
@@ -1037,7 +1273,9 @@ def make_handler(engine: RadarEngine):
                 return
             if path.startswith("/api/aircraft/"):
                 hx = path[len("/api/aircraft/"):].strip("/")
-                ac = engine.get_aircraft(hx)
+                qs = urllib.parse.parse_qs(parsed.query)
+                station = (qs.get("station") or [None])[0]
+                ac = engine.get_aircraft(hx, station)
                 if ac is None:
                     self._send_json(404, {"error": "Aircraft not found"})
                 else:

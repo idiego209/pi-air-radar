@@ -16,7 +16,7 @@
         <span class="pulse-dot" id="status-dot" aria-hidden="true"></span>
         <span class="station-title" id="station-name">SFO RADAR</span>
         <span class="feed-pill" id="feed-status">CONNECTING</span>
-        <span class="view-badge" id="view-badge">AIR TRAFFIC</span>
+        <span class="view-badge" id="view-badge">SFO TRAFFIC</span>
       </div>
 
       <div class="topbar-metrics">
@@ -56,6 +56,7 @@
             <div class="scope-badge-tl">
               <div class="range-readout" id="range-badge">35 NM</div>
               <div class="coords-readout" id="coords-badge">37.6190°N  122.3750°W</div>
+              <div class="wx-radar-line hidden" id="radar-wx-status">WX SYNCING…</div>
             </div>
 
             <div class="alt-legend" aria-label="Altitude color scale">
@@ -77,10 +78,12 @@
                 <button type="button" class="ctrl-btn toggle-btn active" id="btn-map" title="Toggle dark map">MAP</button>
                 <button type="button" class="ctrl-btn toggle-btn active" id="btn-sweep" title="Toggle radar sweep">SWEEP</button>
                 <button type="button" class="ctrl-btn toggle-btn active" id="btn-trails" title="Toggle flight trails">TRAILS</button>
+                <button type="button" class="ctrl-btn toggle-btn active" id="btn-wx-radar" title="Toggle precipitation radar">WX</button>
+                <button type="button" class="ctrl-btn toggle-btn active" id="btn-waypoints" title="Toggle navigation waypoints">WPT</button>
                 <button type="button" class="ctrl-btn toggle-btn active" id="btn-labels" title="Cycle label density">LBL: AUTO</button>
               </div>
               <div class="btn-group" aria-label="Actions">
-                <button type="button" class="ctrl-btn" id="btn-filter" title="Filter aircraft">AIRBORNE</button>
+                <button type="button" class="ctrl-btn" id="btn-filter" title="Filter aircraft">SFO ONLY</button>
                 <button type="button" class="ctrl-btn" id="btn-panel" title="Toggle sidebar">LIST</button>
               </div>
             </div>
@@ -485,12 +488,13 @@
         <button type="button" class="dock-btn" id="btn-next-slide" title="Next screen (→)">›</button>
       </div>
       <nav class="dock-pills" id="dock-pills" aria-label="Screens">
-        <button type="button" class="dock-pill active" data-goto="radar">1 RADAR</button>
-        <button type="button" class="dock-pill" data-goto="weather">2 WEATHER</button>
-        <button type="button" class="dock-pill" data-goto="space">3 ISS &amp; SPACE</button>
-        <button type="button" class="dock-pill" data-goto="network">4 PI &amp; NET</button>
-        <button type="button" class="dock-pill" data-goto="unifi">5 UNIFI</button>
-        <button type="button" class="dock-pill" data-goto="clock">6 NIGHT</button>
+        <button type="button" class="dock-pill active" data-goto="radar">1 SFO</button>
+        <button type="button" class="dock-pill" data-goto="hnl">2 HNL</button>
+        <button type="button" class="dock-pill" data-goto="weather">3 WEATHER</button>
+        <button type="button" class="dock-pill" data-goto="space">4 ISS &amp; SPACE</button>
+        <button type="button" class="dock-pill" data-goto="network">5 PI &amp; NET</button>
+        <button type="button" class="dock-pill" data-goto="unifi">6 UNIFI</button>
+        <button type="button" class="dock-pill" data-goto="clock">7 NIGHT</button>
       </nav>
       <div class="dock-right">
         <span class="dock-countdown" id="dock-countdown">40s</span>
@@ -599,13 +603,24 @@
               <span>Auto-rotate screens</span>
             </label>
             <div class="field-group">
-              <label for="input-car-interval">Seconds per screen (10–300)</label>
-              <input id="input-car-interval" type="number" min="10" max="300" step="5">
+              <label for="input-car-interval">Default seconds per screen (10–600)</label>
+              <input id="input-car-interval" type="number" min="10" max="600" step="5">
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="input-dur-sfo">SFO Radar duration (s)</label>
+                <input id="input-dur-sfo" type="number" min="10" max="600" step="10">
+              </div>
+              <div class="field-group">
+                <label for="input-dur-hnl">HNL Radar duration (s)</label>
+                <input id="input-dur-hnl" type="number" min="10" max="600" step="10">
+              </div>
             </div>
             <div class="field-group">
               <label>Screens in Rotation</label>
               <div class="screen-checks">
-                <label class="check-row"><input type="checkbox" name="car-screen" value="radar"><span>Air Radar</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="radar"><span>SFO Radar</span></label>
+                <label class="check-row"><input type="checkbox" name="car-screen" value="hnl"><span>HNL Radar</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="weather"><span>Weather &amp; Rain</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="space"><span>ISS &amp; Space Weather</span></label>
                 <label class="check-row"><input type="checkbox" name="car-screen" value="network"><span>Pi &amp; Network</span></label>

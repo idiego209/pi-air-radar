@@ -6,8 +6,9 @@
   const FT_TO_M = 0.3048;
   const KT_TO_KMH = 1.852;
 
-  const FILTER_ORDER = ["airborne", "all", "commercial", "ga_heli"];
+  const FILTER_ORDER = ["airport", "airborne", "all", "commercial", "ga_heli"];
   const FILTER_LABELS = {
+    airport: "ONLY",
     airborne: "AIRBORNE",
     all: "ALL",
     commercial: "AIRLINE",
@@ -15,9 +16,10 @@
   };
   const LABEL_ORDER = ["auto", "all", "off"];
 
-  const SLIDE_IDS = ["radar", "weather", "space", "network", "unifi", "clock"];
+  const SLIDE_IDS = ["radar", "hnl", "weather", "space", "network", "unifi", "clock"];
   const SLIDE_TITLES = {
-    radar: "AIR TRAFFIC",
+    radar: "SFO TRAFFIC",
+    hnl: "HNL TRAFFIC",
     weather: "WEATHER & RAIN",
     space: "ORBIT & SPACE",
     network: "PI & NETWORK",
@@ -25,8 +27,17 @@
     clock: "NIGHT CLOCK",
   };
 
+  function isRadarSlide(slideId) {
+    return slideId === "radar" || slideId === "hnl";
+  }
+
+  function activeStationId() {
+    return state.activeSlide === "hnl" ? "hnl" : "sfo";
+  }
+
   const state = {
     data: null,
+    stationData: { sfo: null, hnl: null },
     config: null,
     presets: [],
     selectedHex: null,
@@ -35,6 +46,9 @@
     sweepAngle: -Math.PI / 2,
     lastFrameTs: performance.now(),
     tiles: new Map(),
+    rainTiles: new Map(),
+    rainFrames: [],
+    rainFrameIdx: 0,
     isFetching: false,
     pollTimer: null,
     zoomSaveTimer: null,
@@ -73,7 +87,10 @@
     clockUtc: document.getElementById("clock-utc"),
     rangeBadge: document.getElementById("range-badge"),
     coordsBadge: document.getElementById("coords-badge"),
+    wxRadarStatus: document.getElementById("radar-wx-status"),
     emergencyBanner: document.getElementById("emergency-banner"),
+    radarSlideEl: document.querySelector('.slide[data-slide="radar"]'),
+    workspaceEl: document.querySelector('.slide[data-slide="radar"] .workspace'),
     sideRail: document.getElementById("side-rail"),
     focusEyebrow: document.getElementById("focus-eyebrow"),
     focusCallsign: document.getElementById("focus-callsign"),
@@ -98,6 +115,8 @@
     btnMap: document.getElementById("btn-map"),
     btnSweep: document.getElementById("btn-sweep"),
     btnTrails: document.getElementById("btn-trails"),
+    btnWxRadar: document.getElementById("btn-wx-radar"),
+    btnWaypoints: document.getElementById("btn-waypoints"),
     btnLabels: document.getElementById("btn-labels"),
     btnFilter: document.getElementById("btn-filter"),
     btnPanel: document.getElementById("btn-panel"),
@@ -116,6 +135,8 @@
     inputWxLon: document.getElementById("input-wx-lon"),
     chkCarEnabled: document.getElementById("chk-car-enabled"),
     inputCarInterval: document.getElementById("input-car-interval"),
+    inputDurSfo: document.getElementById("input-dur-sfo"),
+    inputDurHnl: document.getElementById("input-dur-hnl"),
     chkEmergency: document.getElementById("chk-emergency"),
     chkNightSched: document.getElementById("chk-night-sched"),
     inputNightStart: document.getElementById("input-night-start"),
@@ -192,9 +213,47 @@
     };
   }
 
+  function getStationViewConfig() {
+    if (!state.config) return null;
+    const sid = activeStationId();
+    const st = (state.data && state.data.station_id === sid && state.data.station)
+      || (sid === "hnl" ? (state.config.hnl_radar || {}) : null);
+    if (st) {
+      return {
+        ...state.config,
+        station_name: st.station_name || state.config.station_name,
+        airport_code: st.airport_code || (sid === "hnl" ? "HNL" : "SFO"),
+        lat: st.lat != null ? st.lat : state.config.lat,
+        lon: st.lon != null ? st.lon : state.config.lon,
+        radius_nm: st.radius_nm != null ? st.radius_nm : state.config.radius_nm,
+        filter_mode: st.filter_mode || state.config.filter_mode,
+      };
+    }
+    return {
+      ...state.config,
+      airport_code: state.config.airport_code || "SFO",
+    };
+  }
+
+  function getRainTileImage(ts, z, x, y) {
+    const key = `${ts}/${z}/${x}/${y}`;
+    let entry = state.rainTiles.get(key);
+    if (entry) return entry;
+    const img = new Image();
+    entry = { img, loaded: false, failed: false };
+    img.onload = () => { entry.loaded = true; };
+    img.onerror = () => { entry.failed = true; };
+    img.src = `/api/rain/${ts}/${z}/${x}/${y}.png`;
+    if (state.rainTiles.size > 260) {
+      state.rainTiles.delete(state.rainTiles.keys().next().value);
+    }
+    state.rainTiles.set(key, entry);
+    return entry;
+  }
+
   function updateProjectionScale() {
-    if (!state.config) return;
-    const cfg = state.config;
+    const cfg = getStationViewConfig();
+    if (!cfg) return;
     const z = chooseMapZoom(cfg.radius_nm, state.radiusPx, cfg.lat);
     const cosLat = Math.max(0.25, Math.cos(toRad(cfg.lat)));
     const worldMetersPerPx = (156543.03392 * cosLat) / Math.pow(2, z);
@@ -346,6 +405,24 @@
     }
   }
 
+  function getSlideDurationMs(slideId) {
+    const car = state.config && state.config.carousel;
+    const durs = (car && car.screen_durations) || {};
+    const custom = durs[slideId];
+    const sec = custom != null ? Number(custom) : Number((car && car.interval_sec) || 40);
+    return Math.max(10, Math.min(600, Number.isFinite(sec) ? sec : 40)) * 1000;
+  }
+
+  function formatCountdown(remSec) {
+    const s = Math.max(0, Math.ceil(remSec));
+    if (s >= 60) {
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, "0")}`;
+    }
+    return `${s}s`;
+  }
+
   function goToSlide(targetId, directionHint) {
     if (!SLIDE_IDS.includes(targetId)) return;
     const prevId = state.activeSlide;
@@ -356,18 +433,26 @@
     const prevIdx = SLIDE_IDS.indexOf(prevId);
     const nextIdx = SLIDE_IDS.indexOf(targetId);
     const dir = directionHint || (nextIdx >= prevIdx ? 1 : -1);
+    const prevDomId = isRadarSlide(prevId) ? "radar" : prevId;
+    const nextDomId = isRadarSlide(targetId) ? "radar" : targetId;
 
-    for (const s of els.slides) {
-      const sid = s.dataset.slide;
-      s.classList.remove("leaving-left", "leaving-right");
-      if (sid === prevId) {
-        s.classList.add(dir > 0 ? "leaving-left" : "leaving-right");
-        s.classList.remove("active");
-      } else if (sid === targetId) {
-        s.classList.add("active");
-      } else {
-        s.classList.remove("active");
+    if (prevDomId !== nextDomId) {
+      for (const s of els.slides) {
+        const sid = s.dataset.slide;
+        s.classList.remove("leaving-left", "leaving-right");
+        if (sid === prevDomId) {
+          s.classList.add(dir > 0 ? "leaving-left" : "leaving-right");
+          s.classList.remove("active");
+        } else if (sid === nextDomId) {
+          s.classList.add("active");
+        } else {
+          s.classList.remove("active");
+        }
       }
+    } else if (els.workspaceEl) {
+      els.workspaceEl.classList.remove("station-switching");
+      void els.workspaceEl.offsetWidth;
+      els.workspaceEl.classList.add("station-switching");
     }
 
     state.activeSlide = targetId;
@@ -377,8 +462,14 @@
     syncCarouselDock();
     applyNightDimmer();
 
-    if (targetId === "radar") {
+    if (isRadarSlide(targetId)) {
+      const sid = activeStationId();
+      state.selectedHex = null;
+      state.data = state.stationData[sid] || null;
       resizeCanvas();
+      updateProjectionScale();
+      renderUI();
+      fetchState(sid);
       startRadarLoop();
     }
     for (const cb of hub.onSlideChangeCallbacks) {
@@ -425,14 +516,14 @@
       }
       applyNightDimmer();
 
-      const intervalMs = Math.max(10, Number(car.interval_sec || 40)) * 1000;
+      const intervalMs = getSlideDurationMs(state.activeSlide);
       const shouldAdvance = car.enabled && !state.carouselPaused && !state.nightOverrideActive && !settingsOpen && (car.screens || []).length > 1;
       if (shouldAdvance) {
         state.carouselElapsedMs += dtMs;
         const pct = Math.min(100, (state.carouselElapsedMs / intervalMs) * 100);
         els.dockProgressFill.style.width = `${pct.toFixed(1)}%`;
         const rem = Math.max(0, Math.ceil((intervalMs - state.carouselElapsedMs) / 1000));
-        els.dockCountdown.textContent = `${rem}s`;
+        els.dockCountdown.textContent = formatCountdown(rem);
         if (state.carouselElapsedMs >= intervalMs) {
           stepSlide(1);
         }
@@ -474,6 +565,7 @@
 
   /* ---------- Filtering & Selection ---------- */
   function applyFilter(list, mode) {
+    if (mode === "airport") return list.filter((ac) => !!ac.is_home_airport_traffic);
     if (mode === "all") return list;
     if (mode === "airborne") return list.filter((ac) => !ac.on_ground);
     if (mode === "commercial") return list.filter((ac) => ac.is_commercial && !ac.on_ground);
@@ -569,12 +661,12 @@
   /* ---------- Radar Render Loop (capped at 24 fps & pauses off-slide to save Pi CPU) ---------- */
   function scheduleNextRadarFrame() {
     clearTimeout(state.radarFrameTimer);
-    if (state.activeSlide !== "radar") {
+    if (!isRadarSlide(state.activeSlide)) {
       state.radarRafActive = false;
       return;
     }
     state.radarFrameTimer = setTimeout(() => {
-      if (state.activeSlide !== "radar") {
+      if (!isRadarSlide(state.activeSlide)) {
         state.radarRafActive = false;
         return;
       }
@@ -589,8 +681,107 @@
     requestAnimationFrame(renderFrame);
   }
 
+  function drawWeatherRadar(cfg) {
+    if (!cfg.show_weather_radar) {
+      if (els.wxRadarStatus) els.wxRadarStatus.classList.add("hidden");
+      return;
+    }
+    const frames = state.rainFrames || [];
+    if (els.wxRadarStatus) els.wxRadarStatus.classList.remove("hidden");
+    if (frames.length === 0) {
+      if (els.wxRadarStatus) els.wxRadarStatus.textContent = "WX CLEAR";
+      return;
+    }
+    const idx = state.rainFrameIdx % frames.length;
+    const frame = frames[idx];
+    // RainViewer free public tier serves real radar tiles up to z=7; scale smoothly above z=7.
+    const rainZ = Math.min(7, state.mapZoom);
+    const rainScale = state.pxPerWorldPx * Math.pow(2, state.mapZoom - rainZ);
+    const rainTilePx = 256 * rainScale;
+    const centerRain = latLonToMercator(cfg.lat, cfg.lon, rainZ);
+    const maxTile = (1 << rainZ) - 1;
+    const minX = Math.floor((centerRain.x - state.cx / rainScale) / 256);
+    const maxX = Math.floor((centerRain.x + (state.width - state.cx) / rainScale) / 256);
+    const minY = Math.max(0, Math.floor((centerRain.y - state.cy / rainScale) / 256));
+    const maxY = Math.min(maxTile, Math.floor((centerRain.y + (state.height - state.cy) / rainScale) / 256));
+
+    ctx.save();
+    ctx.globalAlpha = 0.46;
+    for (let tx = minX; tx <= maxX; tx++) {
+      const wrappedX = ((tx % (maxTile + 1)) + (maxTile + 1)) % (maxTile + 1);
+      for (let ty = minY; ty <= maxY; ty++) {
+        const entry = getRainTileImage(frame.time, rainZ, wrappedX, ty);
+        if (entry.loaded) {
+          const dx = state.cx + (tx * 256 - centerRain.x) * rainScale;
+          const dy = state.cy + (ty * 256 - centerRain.y) * rainScale;
+          ctx.drawImage(entry.img, dx, dy, rainTilePx + 0.8, rainTilePx + 0.8);
+        }
+      }
+    }
+    ctx.restore();
+
+    if (els.wxRadarStatus) {
+      const d = new Date(frame.time * 1000);
+      const tStr = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+      els.wxRadarStatus.textContent = `WX ${tStr} (${idx + 1}/${frames.length})`;
+    }
+  }
+
+  function drawWaypoints(cfg, occupiedBoxes) {
+    if (!cfg.show_waypoints) return;
+    const list = state.data.waypoints || [];
+    for (const wp of list) {
+      const p = projectToCanvas(wp.lat, wp.lon, cfg);
+      if (p.x < 10 || p.x > state.width - 10 || p.y < 10 || p.y > state.height - 10) continue;
+      const isVor = wp.kind === "vor";
+      ctx.save();
+      if (isVor) {
+        const r = 4;
+        ctx.strokeStyle = "rgba(103, 232, 249, 0.56)";
+        ctx.fillStyle = "rgba(103, 232, 249, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - r);
+        ctx.lineTo(p.x + r, p.y);
+        ctx.lineTo(p.x, p.y + r);
+        ctx.lineTo(p.x - r, p.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "rgba(165, 243, 252, 0.72)";
+        ctx.beginPath(); ctx.arc(p.x, p.y, 1.1, 0, Math.PI * 2); ctx.fill();
+      } else {
+        const r = 3.5;
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.52)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - r);
+        ctx.lineTo(p.x + r, p.y + r * 0.8);
+        ctx.lineTo(p.x - r, p.y + r * 0.8);
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.font = isVor ? "600 9px ui-monospace, Menlo, monospace" : "500 8.5px ui-monospace, Menlo, monospace";
+      const tw = ctx.measureText(wp.code).width;
+      const lx = p.x + 6;
+      const ly = p.y + 3;
+      const box = { x: lx - 1, y: ly - 9, w: tw + 2, h: 11 };
+      const collides = occupiedBoxes.some((b) => !(box.x + box.w < b.x || box.x > b.x + b.w || box.y + box.h < b.y || box.y > b.y + b.h));
+      if (!collides && lx + tw < state.width - 4) {
+        occupiedBoxes.push(box);
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = "rgba(3, 8, 14, 0.88)";
+        ctx.strokeText(wp.code, lx, ly);
+        ctx.fillStyle = isVor ? "rgba(125, 240, 255, 0.86)" : "rgba(203, 213, 225, 0.8)";
+        ctx.fillText(wp.code, lx, ly);
+      }
+      ctx.restore();
+    }
+  }
+
   function renderFrame(ts) {
-    if (state.activeSlide !== "radar") {
+    if (!isRadarSlide(state.activeSlide)) {
       state.radarRafActive = false;
       clearTimeout(state.radarFrameTimer);
       return;
@@ -605,13 +796,13 @@
     ctx.fillStyle = state.bgGrad || "#060d13";
     ctx.fillRect(0, 0, state.width, state.height);
 
-    if (!state.config || !state.data) {
+    const cfg = getStationViewConfig();
+    if (!cfg || !state.data) {
       drawIdleGrid();
       scheduleNextRadarFrame();
       return;
     }
 
-    const cfg = state.config;
     const nowSec = Date.now() / 1000;
 
     if (cfg.show_map) {
@@ -646,9 +837,11 @@
       ctx.restore();
     }
 
+    drawWeatherRadar(cfg);
     drawRadarRings(cfg);
     if (cfg.show_sweep) drawSweep();
 
+    const occupiedStatic = [];
     for (const ap of state.data.airports || []) {
       const p = projectToCanvas(ap.lat, ap.lon, cfg);
       if (p.x < -30 || p.x > state.width + 30 || p.y < -30 || p.y > state.height + 30) continue;
@@ -662,10 +855,19 @@
       ctx.fill();
       ctx.stroke();
       ctx.font = ap.major ? "600 10px ui-monospace, Menlo, monospace" : "500 9px ui-monospace, Menlo, monospace";
-      ctx.fillStyle = ap.major ? "rgba(165, 243, 252, 0.72)" : "rgba(126, 160, 180, 0.5)";
-      ctx.fillText(ap.code, p.x + r + 4, p.y + 3);
+      const lx = p.x + r + 4;
+      const ly = p.y + 3;
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = "rgba(3, 8, 14, 0.9)";
+      ctx.strokeText(ap.code, lx, ly);
+      ctx.fillStyle = ap.major ? "rgba(165, 243, 252, 0.88)" : "rgba(148, 163, 184, 0.72)";
+      ctx.fillText(ap.code, lx, ly);
+      occupiedStatic.push({ x: lx - 1, y: ly - 10, w: ctx.measureText(ap.code).width + 3, h: 12 });
       ctx.restore();
     }
+
+    drawWaypoints(cfg, occupiedStatic);
 
     const focus = getActiveFocusAircraft();
     if (focus && focus.ac.route) {
@@ -886,14 +1088,18 @@
   }
 
   function syncControlButtons() {
-    if (!state.config) return;
-    const cfg = state.config;
+    const cfg = getStationViewConfig();
+    if (!cfg) return;
     els.btnMap.classList.toggle("active", !!cfg.show_map);
     els.btnSweep.classList.toggle("active", !!cfg.show_sweep);
     els.btnTrails.classList.toggle("active", !!cfg.show_trails);
+    if (els.btnWxRadar) els.btnWxRadar.classList.toggle("active", !!cfg.show_weather_radar);
+    if (els.btnWaypoints) els.btnWaypoints.classList.toggle("active", !!cfg.show_waypoints);
     els.btnLabels.textContent = `LBL: ${cfg.labels_mode.toUpperCase()}`;
     els.btnLabels.classList.toggle("active", cfg.labels_mode !== "off");
-    els.btnFilter.textContent = FILTER_LABELS[cfg.filter_mode] || "AIRBORNE";
+    els.btnFilter.textContent = cfg.filter_mode === "airport"
+      ? `${cfg.airport_code || "SFO"} ONLY`
+      : (FILTER_LABELS[cfg.filter_mode] || "AIRBORNE");
     els.btnFilter.classList.toggle("active", cfg.filter_mode !== "all");
 
     for (const btn of els.rangeButtons) {
@@ -912,9 +1118,20 @@
 
   function renderUI() {
     const d = state.data;
-    if (!d) return;
-    const cfg = state.config;
+    const cfg = getStationViewConfig();
+    if (!cfg) return;
     syncControlButtons();
+    if (!d) {
+      els.statInRange.textContent = "—";
+      els.statAirborne.textContent = "—";
+      els.statCeiling.textContent = "—";
+      els.statClosest.textContent = "—";
+      els.feedStatus.className = "feed-pill";
+      els.feedStatus.textContent = "SYNCING";
+      els.flightList.innerHTML = "";
+      els.listCount.textContent = "0";
+      return;
+    }
 
     const st = d.feed.status;
     els.statusDot.className = `pulse-dot ${st === "live" ? "live" : st === "error" ? "error" : ""}`;
@@ -934,7 +1151,7 @@
       els.emergencyBanner.classList.remove("hidden");
       els.emergencyBanner.textContent = `ALERT: ${displayLabel(em)} SQUAWK ${em.squawk} (${em.emergency.toUpperCase()})`;
       const emKey = `${em.hex}:${em.squawk}`;
-      if (cfg.carousel && cfg.carousel.emergency_override && emKey !== state.lastEmergencyKey && state.activeSlide !== "radar") {
+      if (cfg.carousel && cfg.carousel.emergency_override && emKey !== state.lastEmergencyKey && !isRadarSlide(state.activeSlide)) {
         state.lastEmergencyKey = emKey;
         goToSlide("radar", -1);
       }
@@ -1060,27 +1277,33 @@
     state.selectedHex = state.selectedHex === hex ? null : hex;
     renderUI();
     if (state.selectedHex) {
-      try { await fetch(`/api/aircraft/${encodeURIComponent(state.selectedHex)}`); } catch (_err) { /* ignore */ }
+      const sid = activeStationId();
+      try { await fetch(`/api/aircraft/${encodeURIComponent(state.selectedHex)}?station=${encodeURIComponent(sid)}`); } catch (_err) { /* ignore */ }
     }
   }
 
   /* ---------- Network & Config Persistence ---------- */
-  async function fetchState() {
-    if (state.isFetching) return;
+  async function fetchState(requestedStation) {
+    const sid = requestedStation || activeStationId();
+    if (state.isFetching && !requestedStation) return;
     state.isFetching = true;
     try {
-      const resp = await fetch("/api/state", { cache: "no-store" });
+      const resp = await fetch(`/api/state?station=${encodeURIComponent(sid)}`, { cache: "no-store" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const payload = await resp.json();
       const prevCfg = state.config;
-      state.data = payload;
+      state.stationData[sid] = payload;
+      if (Array.isArray(payload.rain_frames)) {
+        state.rainFrames = payload.rain_frames;
+      }
       state.config = payload.config;
       state.presets = payload.presets || [];
       els.settingsHost.textContent = payload.hostname || "";
-      if (!prevCfg || prevCfg.radius_nm !== payload.config.radius_nm || prevCfg.lat !== payload.config.lat) {
+      if (sid === activeStationId()) {
+        state.data = payload;
         updateProjectionScale();
+        renderUI();
       }
-      renderUI();
       if (!prevCfg) {
         for (const cb of hub.onConfigChangeCallbacks) {
           try { cb(state.config); } catch (_e) { /* ignore */ }
@@ -1095,11 +1318,19 @@
     }
   }
 
+  function patchStation(patch) {
+    if (activeStationId() === "hnl") {
+      return patchConfig({ hnl_radar: patch });
+    }
+    return patchConfig(patch);
+  }
+
   async function patchConfig(patch) {
     if (state.config) {
       state.config = {
         ...state.config,
         ...patch,
+        hnl_radar: patch.hnl_radar ? { ...(state.config.hnl_radar || {}), ...patch.hnl_radar } : state.config.hnl_radar,
         carousel: patch.carousel ? { ...(state.config.carousel || {}), ...patch.carousel } : state.config.carousel,
       };
       updateProjectionScale();
@@ -1116,7 +1347,7 @@
       state.config = result.config;
       updateProjectionScale();
       syncCarouselDock();
-      await fetchState();
+      await fetchState(activeStationId());
       for (const cb of hub.onConfigChangeCallbacks) {
         try { cb(state.config); } catch (_e) { /* ignore */ }
       }
@@ -1158,6 +1389,9 @@
 
     els.chkCarEnabled.checked = car.enabled !== false;
     els.inputCarInterval.value = car.interval_sec || 40;
+    const durs = car.screen_durations || {};
+    if (els.inputDurSfo) els.inputDurSfo.value = durs.radar != null ? durs.radar : 300;
+    if (els.inputDurHnl) els.inputDurHnl.value = durs.hnl != null ? durs.hnl : 300;
     els.chkEmergency.checked = car.emergency_override !== false;
     const chosen = new Set(car.screens || SLIDE_IDS);
     for (const chk of document.querySelectorAll('input[name="car-screen"]')) {
@@ -1187,20 +1421,27 @@
 
   /* ---------- Event Wiring ---------- */
   for (const btn of els.rangeButtons) {
-    btn.addEventListener("click", () => patchConfig({ radius_nm: Number(btn.dataset.range) }));
+    btn.addEventListener("click", () => patchStation({ radius_nm: Number(btn.dataset.range) }));
   }
   els.btnMap.addEventListener("click", () => { if (state.config) patchConfig({ show_map: !state.config.show_map }); });
   els.btnSweep.addEventListener("click", () => { if (state.config) patchConfig({ show_sweep: !state.config.show_sweep }); });
   els.btnTrails.addEventListener("click", () => { if (state.config) patchConfig({ show_trails: !state.config.show_trails }); });
+  if (els.btnWxRadar) {
+    els.btnWxRadar.addEventListener("click", () => { if (state.config) patchConfig({ show_weather_radar: !state.config.show_weather_radar }); });
+  }
+  if (els.btnWaypoints) {
+    els.btnWaypoints.addEventListener("click", () => { if (state.config) patchConfig({ show_waypoints: !state.config.show_waypoints }); });
+  }
   els.btnLabels.addEventListener("click", () => {
     if (!state.config) return;
     const idx = LABEL_ORDER.indexOf(state.config.labels_mode);
     patchConfig({ labels_mode: LABEL_ORDER[(idx + 1) % LABEL_ORDER.length] });
   });
   els.btnFilter.addEventListener("click", () => {
-    if (!state.config) return;
-    const idx = FILTER_ORDER.indexOf(state.config.filter_mode);
-    patchConfig({ filter_mode: FILTER_ORDER[(idx + 1) % FILTER_ORDER.length] });
+    const cfg = getStationViewConfig();
+    if (!cfg) return;
+    const idx = FILTER_ORDER.indexOf(cfg.filter_mode);
+    patchStation({ filter_mode: FILTER_ORDER[(idx + 1) % FILTER_ORDER.length] });
   });
   els.btnPanel.addEventListener("click", () => {
     els.sideRail.classList.toggle("collapsed");
@@ -1278,6 +1519,11 @@
       carousel: {
         enabled: els.chkCarEnabled.checked,
         interval_sec: Number(els.inputCarInterval.value),
+        screen_durations: {
+          ...((state.config && state.config.carousel && state.config.carousel.screen_durations) || {}),
+          radar: Number(els.inputDurSfo ? els.inputDurSfo.value : 300),
+          hnl: Number(els.inputDurHnl ? els.inputDurHnl.value : 300),
+        },
         screens,
         emergency_override: els.chkEmergency.checked,
         night_schedule_enabled: els.chkNightSched.checked,
@@ -1322,16 +1568,23 @@
   });
 
   els.canvas.addEventListener("wheel", (e) => {
-    if (!state.config) return;
+    const cfg = getStationViewConfig();
+    if (!cfg) return;
     e.preventDefault();
     const delta = e.deltaY > 0 ? 5 : -5;
-    const next = Math.max(10, Math.min(200, state.config.radius_nm + delta));
-    if (next !== state.config.radius_nm) {
-      state.config = { ...state.config, radius_nm: next };
+    const next = Math.max(10, Math.min(200, cfg.radius_nm + delta));
+    if (next !== cfg.radius_nm) {
+      if (activeStationId() === "hnl") {
+        state.config = { ...state.config, hnl_radar: { ...(state.config.hnl_radar || {}), radius_nm: next } };
+        if (state.data && state.data.station) state.data.station.radius_nm = next;
+      } else {
+        state.config = { ...state.config, radius_nm: next };
+        if (state.data && state.data.station) state.data.station.radius_nm = next;
+      }
       updateProjectionScale();
       renderUI();
       clearTimeout(state.zoomSaveTimer);
-      state.zoomSaveTimer = setTimeout(() => { patchConfig({ radius_nm: state.config.radius_nm }); }, 450);
+      state.zoomSaveTimer = setTimeout(() => { patchStation({ radius_nm: next }); }, 450);
     }
   }, { passive: false });
 
@@ -1348,7 +1601,12 @@
   updateClock();
   setInterval(updateClock, 1000);
   fetchState();
-  state.pollTimer = setInterval(fetchState, 3000);
+  state.pollTimer = setInterval(() => fetchState(), 3000);
+  setInterval(() => {
+    if (isRadarSlide(state.activeSlide) && state.rainFrames.length > 1) {
+      state.rainFrameIdx = (state.rainFrameIdx + 1) % state.rainFrames.length;
+    }
+  }, 1600);
   startRadarLoop();
   state.carouselLastTick = performance.now();
   setInterval(tickCarousel, 250);

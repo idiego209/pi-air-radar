@@ -358,7 +358,7 @@ html, body {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-muted);
-  min-width: 32px;
+  min-width: 38px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -417,6 +417,29 @@ html, body {
   letter-spacing: 0.08em;
   margin-top: 2px;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
+.wx-radar-line {
+  display: inline-block;
+  margin-top: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(5, 10, 14, 0.72);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+}
+
+@keyframes stationFade {
+  0% { opacity: 0.45; }
+  100% { opacity: 1; }
+}
+
+.workspace.station-switching {
+  animation: stationFade 280ms ease;
 }
 
 .emergency-banner {

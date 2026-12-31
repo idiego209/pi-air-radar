@@ -294,7 +294,7 @@ class WeatherCollector:
                     if data.startswith(b"\x89PNG\r\n\x1a\n"):
                         with self._lock:
                             self._rain_tile_cache[key] = (time.time(), data)
-                            while len(self._rain_tile_cache) > 120:
+                            while len(self._rain_tile_cache) > 240:
                                 self._rain_tile_cache.popitem(last=False)
                         return data
         except (urllib.error.URLError, TimeoutError, OSError):
