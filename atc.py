@@ -463,14 +463,14 @@ def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]]) -
         head = (
             "Honolulu Tower, Honolulu Approach, Departure, PHNL, runway 8L, 8R, 26L, 26R, 4L, 4R, 22L, 22R, Reef Runway. "
             "Descend and maintain, climb and maintain, heading, visual separation, hold short, line up and wait, "
-            "cleared ILS, cleared to land, cleared for takeoff, heavy. "
+            "cleared ILS, cleared to land, cleared for takeoff, contact tower, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
         )
     else:
         head = (
             "San Francisco Tower, NorCal Approach, Departure, KSFO, runway 28L, 28R, 10L, 10R, 1L, 1R, 19L, 19R, "
             "FAITH, CEPIN, MENLO, DUMBA, AXMUL, BERKS, BDEGA, SERFR. "
             "Descend and maintain, climb and maintain, heading, visual separation, hold short, line up and wait, "
-            "cleared ILS, cleared to land, cleared for takeoff, heavy. "
+            "cleared ILS, cleared to land, cleared for takeoff, contact tower, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
         )
     cs_examples: list[str] = []
     seen_cs: set[str] = set()

@@ -54,7 +54,9 @@ MODEL_LABEL = os.environ.get("WHISPER_MODEL_LABEL", "").strip() or (
     Path(MODEL_NAME).parent.name if Path(MODEL_NAME).is_dir() else MODEL_NAME
 )
 COMPUTE_TYPE = os.environ.get("WHISPER_COMPUTE_TYPE", "float16")
-BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "3"))
+BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "5"))
+REPETITION_PENALTY = float(os.environ.get("WHISPER_REPETITION_PENALTY", "1.05"))
+NO_REPEAT_NGRAM_SIZE = int(os.environ.get("WHISPER_NO_REPEAT_NGRAM_SIZE", "0"))
 VAD_FILTER = os.environ.get("WHISPER_VAD_FILTER", "1").strip().lower() not in {"0", "false", "no", "off"}
 PORT = int(os.environ.get("PORT", "8091"))
 RADAR_URL = os.environ.get("RADAR_URL", "http://192.168.1.79:8080").rstrip("/")
@@ -240,6 +242,8 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
             "device": "cuda",
             "compute_type": COMPUTE_TYPE,
             "beam_size": BEAM_SIZE,
+            "repetition_penalty": REPETITION_PENALTY,
+            "no_repeat_ngram_size": NO_REPEAT_NGRAM_SIZE,
             "vad_filter": VAD_FILTER,
             "save_dataset": SAVE_DATASET,
             "stats": snap,
@@ -340,8 +344,8 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
                 beam_size=BEAM_SIZE,
                 best_of=BEAM_SIZE,
                 temperature=0.0,
-                repetition_penalty=1.18,
-                no_repeat_ngram_size=3,
+                repetition_penalty=REPETITION_PENALTY,
+                no_repeat_ngram_size=NO_REPEAT_NGRAM_SIZE,
                 compression_ratio_threshold=2.2,
                 log_prob_threshold=-1.0,
                 no_speech_threshold=0.6,
