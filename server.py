@@ -1334,7 +1334,7 @@ class RadarEngine:
                             ac["route_source"] = "adsbdb"
                         else:
                             ac["route_stale"] = True
-                            if ac.get("is_commercial") and ac.get("dist_nm", 99) <= 12.0:
+                            if ac.get("is_commercial") and not ac.get("on_ground") and ac.get("dist_nm", 99) <= 12.0:
                                 self.airlabs.enqueue_fallback(cs)
             role, phase = _classify_airport_role(ac, ap_code)
             ac["flight_role"] = role
@@ -1383,6 +1383,7 @@ class RadarEngine:
         return {
             "server_time": now,
             "server_iso": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "asset_version": self._asset_version(),
             "hostname": socket.gethostname(),
             "station_id": sid,
             "view": view_id,
@@ -1417,6 +1418,18 @@ class RadarEngine:
             "rain_frames": rain_frames,
             "aircraft": aircraft_copy,
         }
+
+    def _asset_version(self) -> str:
+        static_dir = pathlib.Path(__file__).resolve().parent / "static"
+        parts = []
+        for name in ("index.html", "app.js", "styles.css", "panels.js"):
+            p = static_dir / name
+            try:
+                st = p.stat()
+                parts.append(f"{int(st.st_mtime)}-{st.st_size}")
+            except OSError:
+                continue
+        return ":".join(parts)
 
     def get_aircraft(self, hx: str, station: str | None = None) -> dict[str, Any] | None:
         hx = hx.strip().lower()

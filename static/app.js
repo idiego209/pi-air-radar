@@ -156,6 +156,8 @@
     btnAtc: document.getElementById("btn-atc"),
     btnPanel: document.getElementById("btn-panel"),
     atcBar: document.getElementById("atc-caption-bar"),
+    atcAudioCtrls: document.getElementById("atc-audio-ctrls"),
+    routeSrcBadge: document.getElementById("route-src-badge"),
     atcRxDot: document.getElementById("atc-rx-dot"),
     atcFreqLabel: document.getElementById("atc-freq-label"),
     atcFlowPill: document.getElementById("atc-flow-pill"),
@@ -1079,6 +1081,8 @@
     if (cfg.radius_nm <= 2.4 && twy.labels && twy.labels.length) {
       const placed = occupiedBoxes ? occupiedBoxes.slice() : [];
       const showSub = cfg.radius_nm <= 1.5;
+      const barH = (els.atcBar && !els.atcBar.classList.contains("hidden")) ? (els.atcBar.offsetHeight || 72) + 54 : 62;
+      const bottomGuard = Math.max(62, Math.min(200, barH));
       const ordered = twy.labels.slice().sort((a, b) => (b.major ? 1 : 0) - (a.major ? 1 : 0));
       ctx.save();
       ctx.textAlign = "center";
@@ -1086,7 +1090,7 @@
       for (const lbl of ordered) {
         if (!lbl.major && !showSub) continue;
         const p = projectToCanvas(lbl.lat, lbl.lon, cfg);
-        if (p.x < 24 || p.x > state.width - 24 || p.y < 36 || p.y > state.height - 62) continue;
+        if (p.x < 24 || p.x > state.width - 24 || p.y < 36 || p.y > state.height - bottomGuard) continue;
         ctx.font = lbl.major ? "800 9.5px ui-monospace, Menlo, monospace" : "700 8px ui-monospace, Menlo, monospace";
         const tw = ctx.measureText(lbl.ref).width;
         const bw = Math.max(lbl.major ? 14 : 13, tw + 6);
@@ -1575,8 +1579,21 @@
         els.routeOrigCity.textContent = ac.route.origin.city || "";
         els.routeDestCode.textContent = ac.route.destination.iata || "—";
         els.routeDestCity.textContent = ac.route.destination.city || "";
+        if (els.routeSrcBadge) {
+          const rsrc = ac.route_source || ac.route.source || "";
+          if (rsrc === "airlabs") {
+            els.routeSrcBadge.textContent = "LIVE";
+            els.routeSrcBadge.className = "route-src-badge live";
+          } else if (rsrc) {
+            els.routeSrcBadge.textContent = "DB";
+            els.routeSrcBadge.className = "route-src-badge";
+          } else {
+            els.routeSrcBadge.className = "route-src-badge hidden";
+          }
+        }
       } else {
         els.focusRoute.classList.add("hidden");
+        if (els.routeSrcBadge) els.routeSrcBadge.className = "route-src-badge hidden";
       }
 
       els.telAlt.textContent = fmtAlt(ac.alt_ft, ac.on_ground, cfg.units);
@@ -1702,6 +1719,14 @@
       const resp = await fetch(`/api/state?station=${encodeURIComponent(meta.station)}&view=${encodeURIComponent(meta.view)}`, { cache: "no-store" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const payload = await resp.json();
+      if (payload.asset_version) {
+        if (!state.assetVersion) {
+          state.assetVersion = payload.asset_version;
+        } else if (state.assetVersion !== payload.asset_version) {
+          window.location.reload();
+          return;
+        }
+      }
       const prevCfg = state.config;
       state.viewData[slideKey] = payload;
       if (Array.isArray(payload.rain_frames)) {
@@ -2042,6 +2067,9 @@
       }
     }
     const isTalking = !!state.atcHighlight;
+    if (els.atcAudioCtrls) {
+      els.atcAudioCtrls.classList.toggle("hidden", !(st && st.has_stream));
+    }
     els.atcRxDot.className = "atc-rx-dot" + (isTalking ? " rx" : (st && st.has_stream ? " live" : ""));
     if (isTalking && state.atcHighlight.callsign) {
       els.atcMatchPill.classList.remove("hidden");

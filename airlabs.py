@@ -27,6 +27,78 @@ ADSBDB_AIRPORT_URL = "https://api.adsbdb.com/v0/airport/{code}"
 USER_AGENT = "PiAirRadar/1.0 (+local-raspberry-pi-display)"
 SCHEDULE_FIELDS = "flight_icao,flight_iata,airline_icao,dep_iata,dep_icao,arr_iata,arr_icao,status"
 
+AIRLINE_NAMES: dict[str, str] = {
+    "UAL": "United Airlines",
+    "SWA": "Southwest Airlines",
+    "DAL": "Delta Air Lines",
+    "AAL": "American Airlines",
+    "ASA": "Alaska Airlines",
+    "SKW": "SkyWest Airlines",
+    "HAL": "Hawaiian Airlines",
+    "JBU": "JetBlue Airways",
+    "FFT": "Frontier Airlines",
+    "NKS": "Spirit Airlines",
+    "SCX": "Sun Country Airlines",
+    "QXE": "Horizon Air",
+    "ENY": "Envoy Air",
+    "RPA": "Republic Airways",
+    "VXP": "Avelo Airlines",
+    "MXY": "Breeze Airways",
+    "FDX": "FedEx Express",
+    "UPS": "UPS Airlines",
+    "GTI": "Atlas Air",
+    "ABX": "ABX Air",
+    "EJA": "NetJets",
+    "LXJ": "Flexjet",
+    "AFR": "Air France",
+    "DLH": "Lufthansa",
+    "BAW": "British Airways",
+    "KLM": "KLM Royal Dutch",
+    "ACA": "Air Canada",
+    "WJA": "WestJet",
+    "AMX": "Aeromexico",
+    "VOI": "Volaris",
+    "JAL": "Japan Airlines",
+    "ANA": "All Nippon Airways",
+    "CPA": "Cathay Pacific",
+    "SIA": "Singapore Airlines",
+    "EVA": "EVA Air",
+    "CAL": "China Airlines",
+    "KAL": "Korean Air",
+    "AAR": "Asiana Airlines",
+    "UAE": "Emirates",
+    "QFA": "Qantas",
+    "ANZ": "Air New Zealand",
+    "FJI": "Fiji Airways",
+    "PAL": "Philippine Airlines",
+    "SJX": "STARLUX Airlines",
+    "TZP": "ZIPAIR",
+    "CES": "China Eastern",
+    "CCA": "Air China",
+    "CSN": "China Southern",
+}
+
+AIRPORT_CITIES: dict[str, str] = {
+    "SFO": "San Francisco", "OAK": "Oakland", "SJC": "San Jose", "SMF": "Sacramento",
+    "HNL": "Honolulu", "OGG": "Maui", "KOA": "Kona", "LIH": "Lihue", "ITO": "Hilo",
+    "LAX": "Los Angeles", "SAN": "San Diego", "BUR": "Burbank", "SNA": "Santa Ana", "ONT": "Ontario",
+    "SEA": "Seattle", "PDX": "Portland", "LAS": "Las Vegas", "PHX": "Phoenix", "SLC": "Salt Lake City",
+    "DEN": "Denver", "DFW": "Dallas", "IAH": "Houston", "AUS": "Austin", "ORD": "Chicago", "MDW": "Chicago",
+    "MSP": "Minneapolis", "DTW": "Detroit", "ATL": "Atlanta", "CLT": "Charlotte", "MIA": "Miami",
+    "FLL": "Fort Lauderdale", "MCO": "Orlando", "BOS": "Boston", "EWR": "Newark", "JFK": "New York",
+    "LGA": "New York", "IAD": "Washington", "DCA": "Washington", "PHL": "Philadelphia", "BWI": "Baltimore",
+    "RDU": "Raleigh", "BNA": "Nashville", "MSY": "New Orleans", "CVG": "Cincinnati", "MEM": "Memphis",
+    "SDF": "Louisville", "IND": "Indianapolis", "STL": "St. Louis", "MCI": "Kansas City", "ANC": "Anchorage",
+    "YVR": "Vancouver", "YYZ": "Toronto", "YUL": "Montreal", "YYC": "Calgary", "MEX": "Mexico City",
+    "GDL": "Guadalajara", "SJD": "Los Cabos", "PVR": "Puerto Vallarta", "CUN": "Cancun",
+    "HND": "Tokyo", "NRT": "Tokyo", "KIX": "Osaka", "ICN": "Seoul", "TPE": "Taipei", "HKG": "Hong Kong",
+    "SIN": "Singapore", "MNL": "Manila", "SYD": "Sydney", "MEL": "Melbourne", "AKL": "Auckland",
+    "NAN": "Nadi", "PPG": "Pago Pago", "GUM": "Guam", "PVG": "Shanghai", "PEK": "Beijing", "CAN": "Guangzhou",
+    "LHR": "London", "CDG": "Paris", "AMS": "Amsterdam", "FRA": "Frankfurt", "MUC": "Munich",
+    "ZRH": "Zurich", "FCO": "Rome", "MAD": "Madrid", "BCN": "Barcelona", "DUB": "Dublin",
+    "DXB": "Dubai", "DOH": "Doha", "IST": "Istanbul", "KEF": "Reykjavik", "PTY": "Panama City",
+}
+
 
 def _utc_day() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
@@ -185,7 +257,24 @@ class AirLabsManager:
         if not found:
             return (True, None)
         try:
-            return (True, json.loads(payload))
+            route = json.loads(payload)
+            if isinstance(route, dict):
+                if not route.get("airline_name"):
+                    al_ic = str(route.get("airline_icao") or cs[:3]).upper()
+                    route["airline_name"] = AIRLINE_NAMES.get(al_ic, "")
+                for key in ("origin", "destination"):
+                    ap = route.get(key)
+                    if isinstance(ap, dict) and not ap.get("city"):
+                        iata_k = str(ap.get("iata") or "").upper()
+                        icao_k = str(ap.get("icao") or "").upper()
+                        city = AIRPORT_CITIES.get(iata_k) or ""
+                        if not city:
+                            preset = self._preset_map.get(icao_k) or self._preset_map.get(iata_k)
+                            if preset:
+                                city = preset.get("city") or str(preset.get("name") or "").replace(" Intl", "").replace(" International", "").strip()
+                        if city:
+                            ap["city"] = city
+            return (True, route)
         except json.JSONDecodeError:
             return (False, None)
 
@@ -210,7 +299,10 @@ class AirLabsManager:
         ic = str(icao or "").strip().upper()
         for key in (ic, ia):
             if key and key in self._preset_map:
-                return dict(self._preset_map[key])
+                out = dict(self._preset_map[key])
+                if not out.get("city"):
+                    out["city"] = AIRPORT_CITIES.get(out.get("iata", ""), "") or str(out.get("name") or "").replace(" Intl", "").replace(" International", "").strip()
+                return out
         lookup = ic or ia
         if not lookup:
             return {"iata": "", "icao": "", "city": "", "name": "", "lat": None, "lon": None}
@@ -286,10 +378,12 @@ class AirLabsManager:
             return None
         origin = self._resolve_airport(dep_iata, dep_icao)
         dest = self._resolve_airport(arr_iata, arr_icao)
+        airline_icao = str(item.get("airline_icao") or str(item.get("flight_icao") or "")[:3]).upper()
+        airline_name = str(item.get("airline_name") or "").strip() or AIRLINE_NAMES.get(airline_icao, "")
         return {
             "callsign_iata": str(item.get("flight_iata") or "").upper(),
-            "airline_name": str(item.get("airline_name") or ""),
-            "airline_icao": str(item.get("airline_icao") or "").upper(),
+            "airline_name": airline_name,
+            "airline_icao": airline_icao,
             "origin": origin,
             "destination": dest,
             "source": "airlabs",

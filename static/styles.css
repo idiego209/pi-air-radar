@@ -469,9 +469,8 @@ html, body {
   gap: 8px;
   padding: 4px 8px;
   border-radius: 6px;
-  background: rgba(5, 10, 14, 0.72);
+  background: rgba(5, 10, 14, 0.86);
   border: 1px solid rgba(56, 189, 248, 0.16);
-  backdrop-filter: blur(4px);
   pointer-events: none;
 }
 
@@ -505,11 +504,10 @@ html, body {
 
 .btn-group {
   display: inline-flex;
-  background: rgba(7, 15, 22, 0.84);
+  background: rgba(7, 15, 22, 0.92);
   border: 1px solid var(--border);
   border-radius: 7px;
   overflow: hidden;
-  backdrop-filter: blur(6px);
 }
 
 .ctrl-btn {
@@ -611,7 +609,7 @@ html, body {
 .route-end-right { align-items: flex-end; text-align: right; }
 .route-code { font-family: var(--font-mono); font-size: 17px; font-weight: 800; color: var(--cyan); letter-spacing: 0.08em; }
 .route-city { font-size: 10px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 112px; }
-.route-line { flex: 1 1 auto; height: 1px; background: linear-gradient(90deg, rgba(34,211,238,0.2), rgba(34,211,238,0.7), rgba(34,211,238,0.2)); display: flex; align-items: center; justify-content: center; }
+.route-line { position: relative; flex: 1 1 auto; height: 1px; background: linear-gradient(90deg, rgba(34,211,238,0.2), rgba(34,211,238,0.7), rgba(34,211,238,0.2)); display: flex; align-items: center; justify-content: center; }
 .route-plane { background: #071119; color: var(--text); font-size: 12px; padding: 0 5px; }
 
 .telemetry-grid {
@@ -745,9 +743,8 @@ html, body {
   bottom: 48px;
   padding: 6px 11px 7px;
   border-radius: 8px;
-  background: linear-gradient(to top, rgba(5, 12, 18, 0.93) 0%, rgba(5, 12, 18, 0.78) 65%, rgba(5, 12, 18, 0.48) 100%);
+  background: linear-gradient(to top, rgba(5, 12, 18, 0.95) 0%, rgba(5, 12, 18, 0.88) 65%, rgba(5, 12, 18, 0.68) 100%);
   border: 1px solid rgba(52, 211, 153, 0.28);
-  backdrop-filter: blur(8px);
   z-index: 13;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
@@ -1627,8 +1624,7 @@ html, body {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(3, 7, 10, 0.76);
-  backdrop-filter: blur(5px);
+  background: rgba(3, 7, 10, 0.88);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1843,9 +1839,8 @@ html, body {
   gap: 12px;
   padding: 10px 16px;
   border-radius: 10px;
-  background: rgba(5, 11, 16, 0.72);
+  background: rgba(5, 11, 16, 0.88);
   border: 1px solid rgba(251, 146, 60, 0.45);
-  backdrop-filter: blur(8px);
 }
 .nest-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .nest-badge {
@@ -1885,9 +1880,28 @@ html, body {
   justify-content: space-between;
   padding: 8px 14px;
   border-radius: 10px;
-  background: rgba(5, 11, 16, 0.68);
+  background: rgba(5, 11, 16, 0.86);
   border: 1px solid rgba(56, 189, 248, 0.22);
-  backdrop-filter: blur(8px);
+}
+.route-src-badge {
+  position: absolute;
+  bottom: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: #94a3b8;
+  background: rgba(15, 23, 36, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+.route-src-badge.live {
+  color: #6ee7b7;
+  background: rgba(6, 78, 59, 0.45);
+  border-color: rgba(52, 211, 153, 0.55);
 }
 .nest-foot-hint { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
 .nest-actions { display: flex; gap: 8px; }
