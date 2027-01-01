@@ -69,6 +69,10 @@ while true; do
     --check-for-update-interval=31536000 \
     --password-store=basic \
     --autoplay-policy=no-user-gesture-required \
+    --disable-gpu \
+    --disable-gpu-compositing \
+    --disable-gpu-rasterization \
+    --disable-accelerated-2d-canvas \
     --overscroll-history-navigation=0 \
     "${URL}"
   rc=$?
