@@ -36,6 +36,7 @@ HEAVY_INTL_PREFIXES = {
     "CAL": "China Airlines",
     "KAL": "Korean Air",
     "AAR": "Asiana",
+    "FJI": "Fiji Airways",
     "FDX": "FedEx",
     "UPS": "UPS",
     "GTI": "Atlas Air",
@@ -58,6 +59,8 @@ STOP_HINT_WORDS = {
     "after", "over", "altimeter", "good", "morning", "afternoon", "evening", "heavy",
     "united", "skywest", "southwest", "alaska", "american", "delta", "jetblue", "frontier",
     "hawaiian", "horizon", "spirit", "fedex", "lufthansa", "klm", "eva", "japan",
+    "southern", "aloha", "air", "airlines", "speedbird", "westjet", "korean", "fiji",
+    "navy", "force", "coast", "guard", "november", "niner", "reach", "skyhawk", "cessna",
 }
 
 
@@ -136,7 +139,18 @@ def _deterministic_narrative(stats: dict[str, Any]) -> str:
         parts.append(f"Notable heavy/international flights heard: {sample}.")
     alerts = stats.get("alerts") or []
     if alerts:
-        parts.append(f"Flagged {len(alerts)} alert(s) (go-arounds, holding, or emergencies).")
+        go_arounds = [a for a in alerts if a.get("kind") == "go_around"]
+        emerg = [a for a in alerts if a.get("kind") == "emergency"]
+        summary_bits = []
+        if emerg:
+            summary_bits.append(f"{len(emerg)} emergency")
+        if go_arounds:
+            ga_cs = ", ".join(f"{a['callsign']} ({a['time'][:5]})" if a.get("callsign") else a["time"][:5] for a in go_arounds[:5])
+            summary_bits.append(f"{len(go_arounds)} go-around(s): {ga_cs}")
+        other = len(alerts) - len(emerg) - len(go_arounds)
+        if other > 0:
+            summary_bits.append(f"{other} holding")
+        parts.append("Flagged " + "; ".join(summary_bits) + ".")
     else:
         parts.append("No go-arounds or emergencies were flagged.")
     return " ".join(parts)
@@ -253,6 +267,7 @@ def generate_digest(
                     "time": datetime.datetime.fromtimestamp(ts, LOCAL_TZ).strftime("%H:%M:%S"),
                     "label": lbl,
                     "callsign": cs or None,
+                    "clip_id": r.get("clip_id") or None,
                     "text": txt,
                 })
                 break

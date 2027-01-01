@@ -8,6 +8,7 @@ from /api/atc/prompt, and POSTs transcripts to /api/atc/caption.
 from __future__ import annotations
 
 import base64
+import datetime
 import gzip
 import io
 import json
@@ -23,6 +24,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from faster_whisper import WhisperModel
@@ -77,6 +79,24 @@ HALLUCINATION_RE = re.compile(
     re.IGNORECASE,
 )
 WORD_TOKEN_RE = re.compile(r"[a-z0-9]+")
+CALLSIGN_ECHO_RE = re.compile(
+    r"\b(?:united|delta|american|alaska|southwest|skywest|hawaiian|jetblue|fedex|ups|"
+    r"lufthansa|singapore|all nippon|eva|korean|air canada|air france|aeromexico|"
+    r"speedbird|westjet|horizon|envoy|flexjet|execjet|frontier|spirit|aloha|southern|"
+    r"atlas|cathay|qantas|asiana|dynasty|fiji|volaris|breeze|avelo)\s+\d{1,4}[a-z]?\b",
+    re.IGNORECASE,
+)
+ATC_CONTENT_RE = re.compile(
+    r"\b(?:cleared|land|takeoff|hold|short|heading|turn|left|right|descend|climb|"
+    r"maintain|contact|tower|approach|departure|norcal|center|ground|roger|wilco|"
+    r"affirm|unable|wind|altimeter|gust|visual|ils|runway|taxi|cross|position|"
+    r"traffic|feet|knots|miles|final|base|downwind|go around|going around|missed|"
+    r"ident|squawk|heavy|super|line up|wait|speed|reduce|direct|expedite|frequency|"
+    r"good day|radar|vector|vectors|separation|caution|wake|turbulence)\b",
+    re.IGNORECASE,
+)
+CLIP_ID_RE = re.compile(r"^\d{6}_[0-9a-f]{8}$")
+LOCAL_TZ = ZoneInfo(os.environ.get("TZ", "America/Los_Angeles"))
 
 
 def _clean_transcript_with_reason(text: str) -> tuple[str, str]:
@@ -88,6 +108,8 @@ def _clean_transcript_with_reason(text: str) -> tuple[str, str]:
         return "", "too_short"
     if HALLUCINATION_RE.match(bare):
         return "", "stock_hallucination"
+    if len(CALLSIGN_ECHO_RE.findall(t)) >= 3 and len(ATC_CONTENT_RE.findall(t)) == 0:
+        return "", "prompt_echo"
     words = WORD_TOKEN_RE.findall(t.lower())
     if words:
         # Drop greedy repetition loops (e.g. "FOCE, FOCE, FOCE, FOCE...").
@@ -205,6 +227,10 @@ def _query_logs(
     limit: int = 250,
     q: str = "",
     label: str = "",
+    model_filter: str = "",
+    min_conf: float = 0.0,
+    date_filter: str = "",
+    hour_filter: int | None = None,
     matched_only: bool = False,
     alerts_only: bool = False,
     include_filtered: bool = False,
@@ -214,20 +240,26 @@ def _query_logs(
     limit = max(1, min(limit, 500))
     ql = q.strip().lower()
     lbl_filter = label.strip().upper()
-    lines = _iter_log_lines(include_gz=include_gz)
-    # Scan up to 10,000 most recent lines when browsing archives.
-    if not include_gz:
-        lines = lines[-4000:]
+    mod_filter = model_filter.strip()
+    dt_filter = date_filter.strip()
+    need_gz = include_gz or bool(dt_filter)
+    lines = _iter_log_lines(include_gz=need_gz)
+    if not need_gz:
+        lines = lines[-6000:]
     else:
-        lines = lines[-20000:]
+        lines = lines[-40000:]
     total_scanned = 0
     filtered_rows: list[dict[str, Any]] = []
     cs_counts: _col.Counter[str] = _col.Counter()
     rw_counts: _col.Counter[str] = _col.Counter()
+    model_counts: _col.Counter[str] = _col.Counter()
+    by_label_counts: dict[str, dict[str, int]] = {}
+    feed_last_ts: dict[str, float] = {}
     latencies: list[int] = []
     ok_count = 0
     matched_count = 0
     alert_count = 0
+    now_ts = time.time()
 
     for ln in lines:
         if not ln.strip():
@@ -237,16 +269,35 @@ def _query_logs(
         except json.JSONDecodeError:
             continue
         total_scanned += 1
+        row_lbl = str(row.get("label") or "").upper()
+        row_ts = float(row.get("ts") or 0.0)
+        if row_lbl and row_ts > feed_last_ts.get(row_lbl, 0.0):
+            feed_last_ts[row_lbl] = row_ts
+        row_mod = str(row.get("model") or "")
+        if row_mod:
+            model_counts[row_mod] += 1
         is_flt = bool(row.get("filtered"))
         if is_flt and not include_filtered:
             continue
-        if lbl_filter and str(row.get("label") or "").upper() != lbl_filter:
+        if lbl_filter and row_lbl != lbl_filter:
             continue
+        if mod_filter and row_mod != mod_filter:
+            continue
+        if dt_filter or hour_filter is not None:
+            dt_obj = datetime.datetime.fromtimestamp(row_ts, LOCAL_TZ) if row_ts else None
+            if not dt_obj:
+                continue
+            if dt_filter and dt_obj.strftime("%Y-%m-%d") != dt_filter:
+                continue
+            if hour_filter is not None and dt_obj.hour != hour_filter:
+                continue
         txt = str(row.get("text") or "")
         alert = _detect_ui_alert(txt) if txt else ""
         if alert:
             row["alert"] = alert
         if matched_only and not row.get("matched_callsign"):
+            continue
+        if min_conf > 0.0 and float(row.get("confidence") or 0.0) < min_conf:
             continue
         if alerts_only and not alert:
             continue
@@ -257,15 +308,19 @@ def _query_logs(
                 str(row.get("matched_callsign") or ""),
                 str(row.get("matched_phrase") or ""),
                 str(row.get("label") or ""),
+                row_mod,
             ]).lower()
             if ql not in hay:
                 continue
         if not is_flt:
             ok_count += 1
+            b = by_label_counts.setdefault(row_lbl or "ATC", {"ok": 0, "matched": 0})
+            b["ok"] += 1
             if row.get("elapsed_ms") is not None:
                 latencies.append(int(row["elapsed_ms"]))
             if row.get("matched_callsign"):
                 matched_count += 1
+                b["matched"] += 1
                 cs_counts[str(row["matched_callsign"])] += 1
             if alert:
                 alert_count += 1
@@ -277,6 +332,10 @@ def _query_logs(
         filtered_rows.append(row)
 
     latencies.sort()
+    feed_health = {
+        lbl: {"last_ts": round(ts, 1), "age_sec": max(0, int(round(now_ts - ts)))}
+        for lbl, ts in sorted(feed_last_ts.items())
+    }
     stats = {
         "ok_count": ok_count,
         "matched_count": matched_count,
@@ -285,11 +344,17 @@ def _query_logs(
         "alert_count": alert_count,
         "top_callsigns": cs_counts.most_common(10),
         "top_runways": rw_counts.most_common(6),
+        "by_label": {
+            k: {**v, "match_pct": round(100.0 * v["matched"] / v["ok"], 1) if v["ok"] else 0.0}
+            for k, v in sorted(by_label_counts.items())
+        },
     }
     return {
         "count": len(filtered_rows),
         "total_scanned": total_scanned,
         "model": tap_stats.get("last_model") or MODEL_NAME,
+        "available_models": [m for m, _ in model_counts.most_common(8)],
+        "feed_health": feed_health,
         "stats": stats,
         "items": filtered_rows[-limit:],
     }
@@ -617,16 +682,50 @@ class HealthHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_json(500, {"error": str(exc)[:160]})
             return
+        if parsed.path == "/clip":
+            qs = urllib.parse.parse_qs(parsed.query)
+            cid = str((qs.get("id") or [""])[0]).strip()
+            if not REMOTE_STT_URL or not CLIP_ID_RE.match(cid):
+                self._send_json(400, {"error": "invalid clip id"})
+                return
+            try:
+                req = urllib.request.Request(f"{REMOTE_STT_URL}/clip/{cid}", headers={"User-Agent": "AtcWhisperProxy/1.0"})
+                with urllib.request.urlopen(req, timeout=8.0) as resp:
+                    wav = resp.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(wav)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(wav)
+            except urllib.error.HTTPError as exc:
+                self._send_json(exc.code, {"error": "clip unavailable"})
+            except Exception as exc:
+                self._send_json(502, {"error": str(exc)[:120]})
+            return
         if parsed.path == "/transcripts":
             qs = urllib.parse.parse_qs(parsed.query)
             try:
                 limit = int((qs.get("limit") or ["250"])[0])
             except ValueError:
                 limit = 250
+            try:
+                min_conf = float((qs.get("min_conf") or ["0"])[0])
+            except ValueError:
+                min_conf = 0.0
+            hr_raw = (qs.get("hour") or [""])[0].strip()
+            try:
+                hour_filter = int(hr_raw) if hr_raw != "" and 0 <= int(hr_raw) <= 23 else None
+            except ValueError:
+                hour_filter = None
             res = _query_logs(
                 limit=limit,
                 q=(qs.get("q") or [""])[0],
                 label=(qs.get("label") or [""])[0],
+                model_filter=(qs.get("model") or [""])[0],
+                min_conf=min_conf,
+                date_filter=(qs.get("date") or [""])[0],
+                hour_filter=hour_filter,
                 matched_only=(qs.get("matched") or ["0"])[0] == "1",
                 alerts_only=(qs.get("alerts") or ["0"])[0] == "1",
                 include_filtered=(qs.get("include_filtered") or ["0"])[0] == "1",
@@ -653,6 +752,30 @@ class HealthHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/correction":
+            if not REMOTE_STT_URL:
+                self._send_json(503, {"error": "remote GPU unavailable"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                if length <= 0 or length > 8192:
+                    self._send_json(400, {"error": "invalid body"})
+                    return
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                cid = str(body.get("clip_id") or "").strip()
+                txt_corr = " ".join(str(body.get("text") or "").strip().split())[:500]
+                if not CLIP_ID_RE.match(cid) or not txt_corr:
+                    self._send_json(400, {"error": "invalid clip_id or text"})
+                    return
+                res = _http_post_json(
+                    f"{REMOTE_STT_URL}/dataset/correction",
+                    {"clip_id": cid, "text": txt_corr, "orig_text": str(body.get("orig_text") or "")[:500]},
+                    timeout=5.0,
+                )
+                self._send_json(200, {"ok": True, **res})
+            except Exception as exc:
+                self._send_json(502, {"error": str(exc)[:120]})
+            return
         if parsed.path == "/digest/generate":
             from digest import generate_digest
             try:
@@ -732,6 +855,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                 _append_transcript_log({
                     "ts": round(now_ts, 2), "view": view_id, "station": station, "label": label,
                     "model": used_model, "dur_s": dur_s, "peak_rms": peak_rms, "elapsed_ms": elapsed_ms,
+                    "clip_id": clip_id or None,
                     "raw_text": raw_text, "text": text, "filtered": filtered_reason,
                     "post_error": str(exc)[:120],
                 })
@@ -740,6 +864,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         _append_transcript_log({
             "ts": round(now_ts, 2), "view": view_id, "station": station, "label": label,
             "model": used_model, "dur_s": dur_s, "peak_rms": peak_rms, "elapsed_ms": elapsed_ms,
+            "clip_id": clip_id or None,
             "raw_text": raw_text, "text": text, "filtered": filtered_reason,
             "matched_callsign": matched_callsign, "matched_phrase": matched_phrase, "confidence": confidence,
         })

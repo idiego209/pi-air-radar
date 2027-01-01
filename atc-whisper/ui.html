@@ -26,10 +26,10 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-size: 14px;
   }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 18px 18px 40px; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 18px 18px 44px; }
   header {
     display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
-    justify-content: space-between; margin-bottom: 14px;
+    justify-content: space-between; margin-bottom: 10px;
   }
   .brand { display: flex; align-items: center; gap: 10px; }
   .dot {
@@ -38,13 +38,25 @@
   }
   h1 { margin: 0; font-size: 17px; letter-spacing: 0.08em; font-family: var(--mono); }
   .sub { color: var(--dim); font-size: 12px; font-family: var(--mono); }
+  .links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .links a {
     color: var(--cyan); text-decoration: none; font-family: var(--mono); font-size: 11px;
-    border: 1px solid var(--border); padding: 4px 8px; border-radius: 6px; margin-left: 6px;
+    border: 1px solid var(--border); padding: 4px 8px; border-radius: 6px;
   }
+  .health-strip {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center;
+  }
+  .hchip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--card); border: 1px solid rgba(56,189,248,0.16);
+    border-radius: 999px; padding: 3px 10px; font-family: var(--mono); font-size: 11px; color: var(--dim);
+  }
+  .hdot { width: 7px; height: 7px; border-radius: 50%; background: var(--em); }
+  .hdot.warn { background: var(--amber); }
+  .hdot.down { background: var(--red); }
   .stats {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px; margin-bottom: 14px;
+    gap: 10px; margin-bottom: 12px;
   }
   .stat {
     background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
@@ -59,18 +71,21 @@
     padding: 12px; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px;
   }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  input[type="search"], select {
+  input[type="search"], input[type="date"], select {
     background: #061018; color: var(--text); border: 1px solid var(--border);
-    border-radius: 7px; padding: 7px 10px; font-size: 13px; outline: none;
+    border-radius: 7px; padding: 6px 10px; font-size: 13px; outline: none;
   }
+  input[type="date"] { font-family: var(--mono); font-size: 12px; color-scheme: dark; }
   input[type="search"] { flex: 1; min-width: 220px; }
-  input[type="search"]:focus { border-color: var(--cyan); }
+  input[type="search"]:focus, input[type="date"]:focus, select:focus { border-color: var(--cyan); }
   .pill {
     appearance: none; background: #07121b; color: var(--dim); border: 1px solid var(--border);
     border-radius: 6px; padding: 5px 10px; font-family: var(--mono); font-size: 11px;
     font-weight: 700; cursor: pointer;
   }
   .pill.active { background: rgba(34,211,238,0.16); color: var(--cyan); border-color: var(--cyan); }
+  .pill.mini { padding: 2px 7px; font-size: 10px; }
+  .pill.playing { background: rgba(52,211,153,0.22); color: var(--em); border-color: var(--em); }
   .chk { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dim); cursor: pointer; user-select: none; }
   .top-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; align-items: center; }
   .chip-label { font-family: var(--mono); font-size: 10px; color: var(--dim); letter-spacing: 0.08em; margin-right: 4px; }
@@ -79,17 +94,33 @@
     padding: 2px 7px; font-family: var(--mono); font-size: 11px; color: var(--text); cursor: pointer;
   }
   .chip:hover { border-color: var(--em); color: var(--em); }
+  .feed-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+  .fbar { background: #061018; border: 1px solid rgba(56,189,248,0.14); border-radius: 7px; padding: 7px 9px; }
+  .fbar-head { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; margin-bottom: 4px; }
+  .fbar-track { height: 6px; border-radius: 3px; background: rgba(126,160,180,0.16); overflow: hidden; }
+  .fbar-fill { height: 100%; border-radius: 3px; background: var(--cyan); }
+  .digest-bars { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; align-items: end; height: 50px; padding-top: 4px; }
+  .hbar { border-radius: 2px; cursor: pointer; transition: opacity 120ms; }
+  .hbar:hover { opacity: 0.8; outline: 1px solid var(--em); }
+  .hbar.selected { background: var(--amber) !important; }
+  .digest-alerts { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; }
+  .dalert {
+    display: flex; flex-wrap: wrap; gap: 7px; align-items: center;
+    background: rgba(124,45,18,0.18); border: 1px solid rgba(251,146,60,0.45);
+    border-radius: 6px; padding: 5px 8px; font-size: 12px;
+  }
+  .dalert.emergency { background: rgba(127,29,29,0.24); border-color: rgba(239,68,68,0.65); }
   .list { display: flex; flex-direction: column; gap: 6px; }
   .item {
     background: var(--card); border: 1px solid rgba(56,189,248,0.14);
     border-radius: 8px; padding: 9px 12px; display: grid;
-    grid-template-columns: 74px 72px 1fr auto; gap: 10px; align-items: baseline;
+    grid-template-columns: 74px 72px 1fr auto; gap: 10px; align-items: start;
   }
   .item.alert-emergency { border-color: rgba(239,68,68,0.7); background: rgba(127,29,29,0.18); }
   .item.alert-go_around { border-color: rgba(251,146,60,0.65); background: rgba(124,45,18,0.16); }
   .item.alert-hold { border-color: rgba(250,204,21,0.55); background: rgba(113,63,18,0.12); }
   .item.filtered { opacity: 0.45; }
-  .ts { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .ts { font-family: var(--mono); font-size: 11px; color: var(--dim); padding-top: 2px; }
   .feed {
     font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 2px 6px;
     border-radius: 4px; text-align: center; border: 1px solid var(--border);
@@ -98,22 +129,35 @@
   .feed.sfo-app { color: #60a5fa; border-color: rgba(96,165,250,0.45); background: rgba(96,165,250,0.1); }
   .feed.hnl-twr { color: #34d399; border-color: rgba(52,211,153,0.45); background: rgba(52,211,153,0.1); }
   .feed.hnl-app { color: #a78bfa; border-color: rgba(167,139,250,0.45); background: rgba(167,139,250,0.1); }
-  .txt { line-height: 1.38; font-size: 13.5px; word-break: break-word; }
+  .txt { line-height: 1.4; font-size: 13.5px; word-break: break-word; }
   mark { background: rgba(52,211,153,0.25); color: #a7f3d0; border-radius: 3px; padding: 0 2px; }
-  .right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  mark.qhit { background: rgba(251,191,36,0.26); color: #fde68a; }
+  .right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .badges { display: flex; gap: 4px; align-items: center; }
   .cs {
     font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
     color: #6ee7b7; border: 1px solid rgba(52,211,153,0.5); background: rgba(52,211,153,0.14); cursor: pointer;
   }
+  .cs.fuzzy { color: #fcd34d; border-color: rgba(251,191,36,0.45); background: rgba(251,191,36,0.12); }
+  .mtag {
+    font-size: 9px; padding: 1px 5px; border-radius: 3px;
+    color: var(--dim); border: 1px solid rgba(126,160,180,0.28); background: rgba(126,160,180,0.08);
+  }
+  .mtag.v1 { color: #67e8f9; border-color: rgba(34,211,238,0.4); background: rgba(34,211,238,0.1); }
   .alrt {
     font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 3px; letter-spacing: 0.06em;
     color: #fed7aa; border: 1px solid #fb923c; background: rgba(251,146,60,0.24);
   }
   .alrt.emergency { color: #fecaca; border-color: #ef4444; background: rgba(239,68,68,0.3); }
+  .corr-box { margin-top: 6px; display: flex; gap: 6px; align-items: center; }
+  .corr-box input {
+    flex: 1; background: #061018; color: var(--text); border: 1px solid var(--cyan);
+    border-radius: 5px; padding: 4px 8px; font-size: 12.5px;
+  }
   .empty { text-align: center; color: var(--dim); padding: 36px; font-family: var(--mono); }
   @media (max-width: 720px) {
     .item { grid-template-columns: 1fr; gap: 5px; }
-    .right { flex-direction: row; align-items: center; }
+    .right { flex-direction: row; flex-wrap: wrap; align-items: center; }
   }
 </style>
 </head>
@@ -135,13 +179,23 @@
     </div>
   </header>
 
+  <div class="health-strip" id="health-strip"></div>
+
   <section id="digest-panel" class="controls" style="display:none;border-color:rgba(52,211,153,0.45)">
     <div class="row" style="justify-content:space-between">
-      <strong style="font-family:var(--mono);font-size:12px;color:var(--em);letter-spacing:0.08em" id="digest-title">DAILY OPERATIONS BRIEFING</strong>
+      <div class="row">
+        <strong style="font-family:var(--mono);font-size:12px;color:var(--em);letter-spacing:0.08em" id="digest-title">DAILY OPERATIONS BRIEFING</strong>
+        <input type="date" id="digest-date">
+        <button type="button" class="pill mini" id="btn-d-yest">Yesterday</button>
+        <button type="button" class="pill mini" id="btn-d-today">Today</button>
+      </div>
       <span class="sub" id="digest-src"></span>
     </div>
     <div id="digest-narrative" style="font-size:13.5px;line-height:1.45;color:var(--text)"></div>
-    <div id="digest-bars" style="display:grid;grid-template-columns:repeat(24,1fr);gap:3px;align-items:end;height:44px;padding-top:4px"></div>
+    <div class="feed-bars" id="digest-feed-bars"></div>
+    <div class="sub" style="font-size:10px">Click any hour bar below to filter the log to that hour (00:00–23:00 PT):</div>
+    <div class="digest-bars" id="digest-bars"></div>
+    <div class="digest-alerts" id="digest-alerts"></div>
     <div id="digest-extras" class="sub" style="line-height:1.45"></div>
   </section>
 
@@ -155,7 +209,10 @@
 
   <section class="controls">
     <div class="row">
-      <input type="search" id="q" placeholder="Search callsign, phrase, runway (e.g. AFR80E, go around, 28L, shoreline)…">
+      <input type="search" id="q" placeholder="Search callsign, phrase, runway (e.g. AFR80E, go around, 28L, FJI)…">
+      <select id="sel-model">
+        <option value="">All models</option>
+      </select>
       <select id="limit">
         <option value="100">Last 100</option>
         <option value="250" selected>Last 250</option>
@@ -169,10 +226,12 @@
       <button class="pill" data-label="SFO APP">SFO APP</button>
       <button class="pill" data-label="HNL TWR">HNL TWR</button>
       <button class="pill" data-label="HNL APP">HNL APP</button>
-      <label class="chk"><input type="checkbox" id="chk-matched"> Matched only</label>
-      <label class="chk"><input type="checkbox" id="chk-alerts"> Alerts only</label>
-      <label class="chk"><input type="checkbox" id="chk-filtered"> Include filtered</label>
-      <label class="chk"><input type="checkbox" id="chk-gz"> Search .gz archives</label>
+      <label class="chk"><input type="checkbox" id="chk-matched"> Matched</label>
+      <label class="chk"><input type="checkbox" id="chk-exact"> Conf 1.0</label>
+      <label class="chk"><input type="checkbox" id="chk-alerts"> Alerts</label>
+      <label class="chk"><input type="checkbox" id="chk-filtered"> Filtered</label>
+      <label class="chk"><input type="checkbox" id="chk-gz"> .gz archives</label>
+      <span id="time-filter-wrap"></span>
       <label class="chk" style="margin-left:auto"><input type="checkbox" id="chk-auto" checked> Auto 5s</label>
     </div>
   </section>
@@ -185,36 +244,105 @@
 (function () {
   const els = {
     model: document.getElementById("model-line"),
+    healthStrip: document.getElementById("health-strip"),
     stTotal: document.getElementById("st-total"),
     stMatch: document.getElementById("st-match"),
     stP50: document.getElementById("st-p50"),
     stAlerts: document.getElementById("st-alerts"),
     stRw: document.getElementById("st-rw"),
     q: document.getElementById("q"),
+    selModel: document.getElementById("sel-model"),
     limit: document.getElementById("limit"),
     chkMatched: document.getElementById("chk-matched"),
+    chkExact: document.getElementById("chk-exact"),
     chkAlerts: document.getElementById("chk-alerts"),
     chkFiltered: document.getElementById("chk-filtered"),
     chkGz: document.getElementById("chk-gz"),
     chkAuto: document.getElementById("chk-auto"),
+    timeWrap: document.getElementById("time-filter-wrap"),
     btnRefresh: document.getElementById("btn-refresh"),
     topChips: document.getElementById("top-chips"),
     list: document.getElementById("list"),
     pills: Array.from(document.querySelectorAll("[data-label]")),
+    digestBtn: document.getElementById("btn-digest"),
+    digestPanel: document.getElementById("digest-panel"),
+    digestDate: document.getElementById("digest-date"),
+    btnDYest: document.getElementById("btn-d-yest"),
+    btnDToday: document.getElementById("btn-d-today"),
   };
+
   let activeLabel = "";
+  let filterDate = "";
+  let filterHour = null;
   let debounce = null;
+  const player = new Audio();
+  let playingBtn = null;
+  let playingId = "";
+
+  function localDateStr(offsetDays) {
+    const d = new Date(Date.now() + (offsetDays || 0) * 86400000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function stopAudio() {
+    player.pause();
+    if (playingBtn) {
+      playingBtn.classList.remove("playing");
+      playingBtn.textContent = "▶";
+    }
+    playingBtn = null;
+    playingId = "";
+  }
+  player.addEventListener("ended", stopAudio);
+  player.addEventListener("error", stopAudio);
+
+  function togglePlay(clipId, btn) {
+    if (!clipId) return;
+    if (playingId === clipId) { stopAudio(); return; }
+    stopAudio();
+    playingId = clipId;
+    playingBtn = btn;
+    btn.classList.add("playing");
+    btn.textContent = "■";
+    player.src = `/clip?id=${encodeURIComponent(clipId)}`;
+    player.play().catch(stopAudio);
+  }
+
+  function shortModel(m) {
+    if (!m) return "";
+    if (m.includes("turbo-atc-")) return m.replace("gpu:turbo-atc-", "v");
+    if (m.includes("large-v3-turbo")) return "turbo";
+    if (m.includes("large-v3")) return "v3";
+    return m.replace(/^gpu:/, "");
+  }
+
+  function fmtAge(sec) {
+    if (sec < 60) return `${sec}s`;
+    if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+    return `${Math.floor(sec / 3600)}h`;
+  }
 
   function appendHighlighted(parent, text, phrase, q) {
-    const target = phrase || q || "";
-    if (!target) { parent.appendChild(document.createTextNode(text)); return; }
-    const idx = text.toLowerCase().indexOf(target.toLowerCase());
-    if (idx < 0) { parent.appendChild(document.createTextNode(text)); return; }
-    parent.appendChild(document.createTextNode(text.slice(0, idx)));
-    const m = document.createElement("mark");
-    m.textContent = text.slice(idx, idx + target.length);
-    parent.appendChild(m);
-    parent.appendChild(document.createTextNode(text.slice(idx + target.length)));
+    const spans = [];
+    const low = text.toLowerCase();
+    for (const [term, cls] of [[phrase, ""], [q, "qhit"]]) {
+      if (!term) continue;
+      const idx = low.indexOf(term.toLowerCase());
+      if (idx >= 0) spans.push([idx, idx + term.length, cls]);
+    }
+    if (!spans.length) { parent.appendChild(document.createTextNode(text)); return; }
+    spans.sort((a, b) => a[0] - b[0]);
+    let pos = 0;
+    for (const [s, e, cls] of spans) {
+      if (s < pos) continue;
+      if (s > pos) parent.appendChild(document.createTextNode(text.slice(pos, s)));
+      const m = document.createElement("mark");
+      if (cls) m.className = cls;
+      m.textContent = text.slice(s, e);
+      parent.appendChild(m);
+      pos = e;
+    }
+    if (pos < text.length) parent.appendChild(document.createTextNode(text.slice(pos)));
   }
 
   function feedClass(lbl) {
@@ -226,15 +354,86 @@
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   }
 
+  function renderTimeFilterBadge() {
+    els.timeWrap.textContent = "";
+    if (!filterDate && filterHour === null) return;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pill mini active";
+    const htxt = filterHour !== null ? ` ${String(filterHour).padStart(2, "0")}:00` : "";
+    b.textContent = `${filterDate || "Today"}${htxt} ×`;
+    b.addEventListener("click", () => {
+      filterDate = "";
+      filterHour = null;
+      renderTimeFilterBadge();
+      document.querySelectorAll(".hbar.selected").forEach((x) => x.classList.remove("selected"));
+      load();
+    });
+    els.timeWrap.appendChild(b);
+  }
+
+  function syncModelOptions(models) {
+    const cur = els.selModel.value;
+    const existing = new Set(Array.from(els.selModel.options).map((o) => o.value));
+    for (const m of (models || [])) {
+      if (m && !existing.has(m)) {
+        const opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        els.selModel.appendChild(opt);
+        existing.add(m);
+      }
+    }
+    if (existing.has(cur)) els.selModel.value = cur;
+  }
+
+  function renderHealthStrip(feedHealth) {
+    els.healthStrip.textContent = "";
+    const order = ["SFO TWR", "SFO APP", "HNL TWR", "HNL APP"];
+    for (const lbl of order) {
+      const info = (feedHealth || {})[lbl];
+      const chip = document.createElement("span");
+      chip.className = "hchip";
+      const dot = document.createElement("span");
+      const age = info ? info.age_sec : 99999;
+      dot.className = "hdot" + (age < 90 ? "" : (age < 300 ? " warn" : " down"));
+      chip.appendChild(dot);
+      const txt = document.createElement("span");
+      txt.textContent = info ? `${lbl} · ${fmtAge(age)} ago` : `${lbl} · no recent data`;
+      chip.appendChild(txt);
+      els.healthStrip.appendChild(chip);
+    }
+  }
+
+  async function saveCorrection(clipId, origText, newText, statusEl) {
+    statusEl.textContent = "Saving…";
+    try {
+      const r = await fetch("/correction", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clip_id: clipId, orig_text: origText, text: newText }),
+      });
+      statusEl.textContent = r.ok ? "Saved ✓" : "Error";
+      statusEl.style.color = r.ok ? "#34d399" : "#ef4444";
+    } catch (_e) {
+      statusEl.textContent = "Error";
+      statusEl.style.color = "#ef4444";
+    }
+  }
+
   async function load() {
     const params = new URLSearchParams();
     params.set("limit", els.limit.value);
     if (els.q.value.trim()) params.set("q", els.q.value.trim());
     if (activeLabel) params.set("label", activeLabel);
+    if (els.selModel.value) params.set("model", els.selModel.value);
     if (els.chkMatched.checked) params.set("matched", "1");
+    if (els.chkExact.checked) params.set("min_conf", "0.95");
     if (els.chkAlerts.checked) params.set("alerts", "1");
     if (els.chkFiltered.checked) params.set("include_filtered", "1");
     if (els.chkGz.checked) params.set("include_gz", "1");
+    if (filterDate) params.set("date", filterDate);
+    if (filterHour !== null) params.set("hour", String(filterHour));
     try {
       const [hResp, tResp] = await Promise.all([
         fetch("/health", { cache: "no-store" }),
@@ -246,6 +445,8 @@
       }
       if (!tResp.ok) return;
       const data = await tResp.json();
+      syncModelOptions(data.available_models);
+      renderHealthStrip(data.feed_health);
       const s = data.stats || {};
       els.stTotal.textContent = `${data.count} / ${data.total_scanned || data.count}`;
       els.stMatch.textContent = s.match_pct != null ? `${s.match_pct}%` : "—";
@@ -310,13 +511,59 @@
 
         const right = document.createElement("div");
         right.className = "right";
+        const topRow = document.createElement("div");
+        topRow.className = "badges";
         if (it.matched_callsign) {
+          const isFuzzy = Number(it.confidence || 0) < 0.9;
           const cs = document.createElement("span");
-          cs.className = "cs";
-          cs.textContent = `${it.matched_callsign} ${it.confidence || ""}`.trim();
+          cs.className = "cs" + (isFuzzy ? " fuzzy" : "");
+          cs.textContent = isFuzzy ? `${it.matched_callsign}? ${it.confidence}` : `${it.matched_callsign} ${it.confidence || ""}`.trim();
           cs.addEventListener("click", () => { els.q.value = it.matched_callsign; load(); });
-          right.appendChild(cs);
+          topRow.appendChild(cs);
         }
+        const mtag = document.createElement("span");
+        const sm = shortModel(it.model);
+        mtag.className = "mtag" + (sm.startsWith("v") && sm !== "v3" ? " v1" : "");
+        mtag.textContent = sm;
+        mtag.title = it.model || "";
+        topRow.appendChild(mtag);
+        if (it.clip_id) {
+          const pbtn = document.createElement("button");
+          pbtn.type = "button";
+          pbtn.className = "pill mini" + (playingId === it.clip_id ? " playing" : "");
+          pbtn.textContent = playingId === it.clip_id ? "■" : "▶";
+          pbtn.title = "Replay WAV clip";
+          pbtn.addEventListener("click", () => togglePlay(it.clip_id, pbtn));
+          topRow.appendChild(pbtn);
+
+          const ebtn = document.createElement("button");
+          ebtn.type = "button";
+          ebtn.className = "pill mini";
+          ebtn.textContent = "Edit";
+          ebtn.title = "Save corrected ground-truth transcript";
+          ebtn.addEventListener("click", () => {
+            if (txt.querySelector(".corr-box")) return;
+            const box = document.createElement("div");
+            box.className = "corr-box";
+            const inp = document.createElement("input");
+            inp.type = "text";
+            inp.value = it.text || it.raw_text || "";
+            const sv = document.createElement("button");
+            sv.type = "button";
+            sv.className = "pill mini";
+            sv.textContent = "Save";
+            const st = document.createElement("span");
+            st.className = "sub";
+            sv.addEventListener("click", () => saveCorrection(it.clip_id, it.text || "", inp.value.trim(), st));
+            box.appendChild(inp);
+            box.appendChild(sv);
+            box.appendChild(st);
+            txt.appendChild(box);
+            inp.focus();
+          });
+          topRow.appendChild(ebtn);
+        }
+        right.appendChild(topRow);
         const meta = document.createElement("span");
         meta.textContent = `${it.dur_s || 0}s · ${it.elapsed_ms || 0}ms`;
         right.appendChild(meta);
@@ -325,6 +572,105 @@
         els.list.appendChild(row);
       }
     } catch (_e) { /* ignore */ }
+  }
+
+  async function loadDigest(targetDate) {
+    document.getElementById("digest-narrative").textContent = "Generating daily briefing…";
+    try {
+      const qs = targetDate ? `?date=${encodeURIComponent(targetDate)}` : "";
+      const r = await fetch(`/digest${qs}`, { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      els.digestDate.value = d.date;
+      document.getElementById("digest-title").textContent = `DAILY OPERATIONS BRIEFING · ${d.date}`;
+      document.getElementById("digest-src").textContent = `Source: ${d.narrative_source} · ${d.gpu_clips} GPU / ${d.cpu_clips} CPU`;
+      document.getElementById("digest-narrative").textContent = d.narrative || "";
+
+      const fbars = document.getElementById("digest-feed-bars");
+      fbars.textContent = "";
+      for (const [lbl, info] of Object.entries(d.by_label || {})) {
+        const card = document.createElement("div");
+        card.className = "fbar";
+        const hd = document.createElement("div");
+        hd.className = "fbar-head";
+        const l1 = document.createElement("span");
+        l1.textContent = lbl;
+        const l2 = document.createElement("span");
+        l2.style.color = "var(--em)";
+        l2.textContent = `${info.ok} · ${info.match_pct}%`;
+        hd.appendChild(l1);
+        hd.appendChild(l2);
+        const tr = document.createElement("div");
+        tr.className = "fbar-track";
+        const fl = document.createElement("div");
+        fl.className = "fbar-fill";
+        fl.style.width = `${Math.min(100, info.match_pct || 0)}%`;
+        fl.style.background = lbl.includes("HNL") ? "#34d399" : "#22d3ee";
+        tr.appendChild(fl);
+        card.appendChild(hd);
+        card.appendChild(tr);
+        fbars.appendChild(card);
+      }
+
+      const bars = document.getElementById("digest-bars");
+      bars.textContent = "";
+      const hrs = d.hourly || [];
+      const maxV = Math.max(1, ...hrs);
+      hrs.forEach((v, h) => {
+        const b = document.createElement("div");
+        b.className = "hbar" + (filterDate === d.date && filterHour === h ? " selected" : "");
+        b.title = `${String(h).padStart(2, "0")}:00 PT — ${v} calls (click to filter)`;
+        b.style.height = `${Math.max(3, Math.round((v / maxV) * 42))}px`;
+        b.style.background = v > 0 ? (v === maxV ? "#34d399" : "#22d3ee") : "rgba(126,160,180,0.18)";
+        b.addEventListener("click", () => {
+          filterDate = d.date;
+          filterHour = h;
+          renderTimeFilterBadge();
+          document.querySelectorAll(".hbar.selected").forEach((x) => x.classList.remove("selected"));
+          b.classList.add("selected");
+          load();
+        });
+        bars.appendChild(b);
+      });
+
+      const dalerts = document.getElementById("digest-alerts");
+      dalerts.textContent = "";
+      for (const a of (d.alerts || []).slice().reverse()) {
+        const row = document.createElement("div");
+        row.className = "dalert" + (a.kind === "emergency" ? " emergency" : "");
+        const b = document.createElement("span");
+        b.className = "alrt" + (a.kind === "emergency" ? " emergency" : "");
+        b.textContent = a.kind === "emergency" ? "EMERGENCY" : (a.kind === "go_around" ? "GO-AROUND" : "HOLD");
+        row.appendChild(b);
+        const meta = document.createElement("span");
+        meta.style.fontFamily = "var(--mono)";
+        meta.style.fontSize = "11px";
+        meta.textContent = `${a.time} [${a.label}]${a.callsign ? " " + a.callsign : ""}`;
+        row.appendChild(meta);
+        const txt = document.createElement("span");
+        txt.style.flex = "1";
+        txt.textContent = a.text || "";
+        row.appendChild(txt);
+        if (a.clip_id) {
+          const pbtn = document.createElement("button");
+          pbtn.type = "button";
+          pbtn.className = "pill mini";
+          pbtn.textContent = "▶";
+          pbtn.addEventListener("click", () => togglePlay(a.clip_id, pbtn));
+          row.appendChild(pbtn);
+        }
+        dalerts.appendChild(row);
+      }
+
+      const extras = [];
+      const hv = (d.notable_heavies || []).slice(0, 8).map((x) => `${x.callsign}(${x.airline})`).join(", ");
+      if (hv) extras.push(`Heavies/Intl: ${hv}`);
+      const ah = (d.alias_candidates || []).slice(0, 6).map((x) => `"${x[0]}"(${x[1]})`).join(", ");
+      if (ah) extras.push(`Unmatched hints: ${ah}`);
+      document.getElementById("digest-extras").textContent = extras.join("  ·  ");
+    } catch (_e) {
+      document.getElementById("digest-narrative").textContent = "Failed to generate digest.";
+    }
   }
 
   for (const p of els.pills) {
@@ -338,49 +684,24 @@
     clearTimeout(debounce);
     debounce = setTimeout(load, 180);
   });
-  for (const el of [els.limit, els.chkMatched, els.chkAlerts, els.chkFiltered, els.chkGz]) {
+  for (const el of [els.selModel, els.limit, els.chkMatched, els.chkExact, els.chkAlerts, els.chkFiltered, els.chkGz]) {
     el.addEventListener("change", load);
   }
   els.btnRefresh.addEventListener("click", load);
-  const btnDigest = document.getElementById("btn-digest");
-  const digestPanel = document.getElementById("digest-panel");
-  if (btnDigest && digestPanel) {
-    btnDigest.addEventListener("click", async () => {
-      if (digestPanel.style.display === "block") { digestPanel.style.display = "none"; return; }
-      digestPanel.style.display = "block";
-      document.getElementById("digest-narrative").textContent = "Generating daily briefing…";
-      try {
-        const r = await fetch("/digest", { cache: "no-store" });
-        if (!r.ok) return;
-        const d = await r.json();
-        document.getElementById("digest-title").textContent = `DAILY OPERATIONS BRIEFING · ${d.date}`;
-        document.getElementById("digest-src").textContent = `Source: ${d.narrative_source} · ${d.gpu_clips} GPU / ${d.cpu_clips} CPU`;
-        document.getElementById("digest-narrative").textContent = d.narrative || "";
-        const bars = document.getElementById("digest-bars");
-        bars.textContent = "";
-        const hrs = d.hourly || [];
-        const maxV = Math.max(1, ...hrs);
-        hrs.forEach((v, h) => {
-          const b = document.createElement("div");
-          b.title = `${String(h).padStart(2, "0")}:00 PT — ${v} calls`;
-          b.style.height = `${Math.max(2, Math.round((v / maxV) * 38))}px`;
-          b.style.background = v > 0 ? (v === maxV ? "#34d399" : "#22d3ee") : "rgba(126,160,180,0.18)";
-          b.style.borderRadius = "2px";
-          bars.appendChild(b);
-        });
-        const extras = [];
-        const hv = (d.notable_heavies || []).slice(0, 6).map((x) => `${x.callsign}(${x.airline})`).join(", ");
-        if (hv) extras.push(`Heavies/Intl: ${hv}`);
-        const ah = (d.alias_candidates || []).slice(0, 6).map((x) => `"${x[0]}"(${x[1]})`).join(", ");
-        if (ah) extras.push(`Unmatched hints: ${ah}`);
-        document.getElementById("digest-extras").textContent = extras.join("  ·  ");
-      } catch (_e) {
-        document.getElementById("digest-narrative").textContent = "Failed to generate digest.";
-      }
-    });
-  }
+  els.digestBtn.addEventListener("click", () => {
+    if (els.digestPanel.style.display === "block") { els.digestPanel.style.display = "none"; return; }
+    els.digestPanel.style.display = "block";
+    loadDigest(els.digestDate.value || localDateStr(0));
+  });
+  els.digestDate.addEventListener("change", () => loadDigest(els.digestDate.value));
+  els.btnDYest.addEventListener("click", () => loadDigest(localDateStr(-1)));
+  els.btnDToday.addEventListener("click", () => loadDigest(localDateStr(0)));
+
+  els.digestDate.value = localDateStr(0);
   load();
-  setInterval(() => { if (els.chkAuto.checked) load(); }, 5000);
+  setInterval(() => {
+    if (els.chkAuto.checked && !document.querySelector(".corr-box")) load();
+  }, 5000);
 })();
 </script>
 </body>

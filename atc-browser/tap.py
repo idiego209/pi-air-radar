@@ -26,7 +26,9 @@ CHUNK_SEC = 0.2
 CHUNK_BYTES = int(SAMPLE_RATE * CHUNK_SEC) * 2  # s16le mono
 PREROLL_CHUNKS = 2
 MIN_SPEECH_SEC = 0.8
-MAX_SPEECH_SEC = 8.0
+SOFT_SPLIT_SEC = 8.0
+SOFT_SILENCE_SEC = 0.4
+MAX_SPEECH_SEC = 12.0
 SILENCE_HANG_SEC = 0.6
 
 SINK = os.environ["TAP_SINK"]
@@ -197,7 +199,11 @@ def capture_loop() -> None:
                 else:
                     preroll.append(raw)
 
-                if in_speech and (silence_sec >= SILENCE_HANG_SEC or speech_sec >= MAX_SPEECH_SEC):
+                if in_speech and (
+                    silence_sec >= SILENCE_HANG_SEC
+                    or (speech_sec >= SOFT_SPLIT_SEC and silence_sec >= SOFT_SILENCE_SEC)
+                    or speech_sec >= MAX_SPEECH_SEC
+                ):
                     if speech_sec >= MIN_SPEECH_SEC and should_transcribe():
                         pcm = b"".join(buf)
                         try:

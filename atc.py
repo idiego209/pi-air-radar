@@ -60,6 +60,10 @@ AIRLINE_TELEPHONY: dict[str, tuple[str, ...]] = {
     "RPA": ("brickyard", "republic"),
     "EJA": ("execjet", "netjets"),
     "LXJ": ("flexjet", "flex jet"),
+    "FJI": ("fiji",),
+    "RCH": ("reach",),
+    "CNV": ("navy",),
+    "SAM": ("air force",),
     "N": ("november",),
     "OPS": ("ops", "operations"),
 }
@@ -445,6 +449,7 @@ DISPLAY_AIRLINE_NAME: dict[str, str] = {
     "BAW": "Speedbird",
     "EJA": "ExecJet",
     "LXJ": "Flexjet",
+    "FJI": "Fiji",
 }
 
 
@@ -511,6 +516,7 @@ class AtcManager:
         self._last_flow_label: dict[str, str] = {}
         self._active_alert: dict[str, dict[str, Any]] = {}
         self._alert_cooldowns: dict[tuple[str, str], float] = {}
+        self._daily_ga: dict[str, tuple[str, int]] = {}
         self._active_highlight: dict[str, dict[str, Any]] = {}
         self._last_kiosk_view = "radar"
         self._last_kiosk_view_ts = 0.0
@@ -667,6 +673,11 @@ class AtcManager:
                     "text": clean,
                     "expires_at": now + self.ALERT_DISPLAY_SEC,
                 }
+                if not simulated and kind == "go_around":
+                    day_key = time.strftime("%Y-%m-%d", time.localtime(now))
+                    prev_day, prev_cnt = self._daily_ga.get(station_id, (day_key, 0))
+                    new_cnt = (prev_cnt + 1) if prev_day == day_key else 1
+                    self._daily_ga[station_id] = (day_key, new_cnt)
                 cd_key = (station_id, kind)
                 if not simulated and ha_webhook and (now - self._alert_cooldowns.get(cd_key, 0.0) >= self.ALERT_COOLDOWN_SEC):
                     self._alert_cooldowns[cd_key] = now
@@ -746,8 +757,15 @@ class AtcManager:
                 alert = {**alert, "remaining_sec": round(max(0.0, alert["expires_at"] - now), 1)}
             recent_rm = [(t, r) for (t, r) in self._runway_mentions.get(station_id, ()) if now - t <= self.FLOW_WINDOW_SEC]
             flow = _compute_flow(station_id, recent_rm)
-        # Return only recent captions within 120s (max 4).
-        recent = [c for c in caps if now - c["ts"] <= 120][-4:]
+            day_key = time.strftime("%Y-%m-%d", time.localtime(now))
+            ga_day, ga_cnt = self._daily_ga.get(station_id, (day_key, 0))
+            go_around_today = ga_cnt if ga_day == day_key else 0
+        # Return only recent substantive captions within 120s (max 4); drop <=2-word unmatched chatter on kiosk.
+        recent = [
+            c for c in caps
+            if now - c["ts"] <= 120
+            and (c.get("matched_callsign") or c.get("alert") or len(str(c.get("text") or "").split()) >= 3)
+        ][-4:]
         return {
             "enabled": bool(atc_cfg.get("enabled", True)),
             "view": view_id,
@@ -758,4 +776,5 @@ class AtcManager:
             "highlight": hl,
             "flow": flow,
             "alert": alert,
+            "go_around_today": go_around_today,
         }

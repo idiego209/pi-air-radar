@@ -2020,10 +2020,15 @@
     bar.classList.remove("hidden");
     els.atcFreqLabel.textContent = (latest && latest.label) || (st && st.label) || state.activeSlide.toUpperCase();
     if (els.atcFlowPill) {
+      const gaCnt = Number((st && st.go_around_today) || 0);
       if (flow && flow.label) {
         const rws = (flow.runways || []).slice(0, 2).join("/");
-        els.atcFlowPill.textContent = rws ? `${flow.label} · ${rws}` : flow.label;
+        const baseTxt = rws ? `${flow.label} · ${rws}` : flow.label;
+        els.atcFlowPill.textContent = gaCnt > 0 ? `${baseTxt} · GA:${gaCnt}` : baseTxt;
         els.atcFlowPill.className = "atc-flow-pill" + (flow.unusual ? " unusual" : "");
+      } else if (gaCnt > 0) {
+        els.atcFlowPill.textContent = `GA:${gaCnt} TODAY`;
+        els.atcFlowPill.className = "atc-flow-pill unusual";
       } else {
         els.atcFlowPill.className = "atc-flow-pill hidden";
       }
@@ -2062,9 +2067,10 @@
         const line = document.createElement("div");
         line.className = `atc-line age-${age}` + (age === 0 && hasNewLine ? " atc-line-enter" : "");
         if (cap.matched_callsign && age > 0) {
+          const isFuzzy = Number(cap.confidence || 0) < 0.9;
           const tag = document.createElement("span");
-          tag.className = "atc-line-tag";
-          tag.textContent = cap.matched_callsign;
+          tag.className = "atc-line-tag" + (isFuzzy ? " fuzzy" : "");
+          tag.textContent = isFuzzy ? `${cap.matched_callsign}?` : cap.matched_callsign;
           line.appendChild(tag);
         }
         const body = document.createElement("span");

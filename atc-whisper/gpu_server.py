@@ -10,6 +10,7 @@ import base64
 import datetime
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -60,6 +61,8 @@ RADAR_URL = os.environ.get("RADAR_URL", "http://192.168.1.79:8080").rstrip("/")
 SAVE_DATASET = os.environ.get("SAVE_DATASET", "1").strip().lower() not in {"0", "false", "no", "off"}
 DATASET_DIR = Path(os.environ.get("DATASET_DIR", r"C:\atc-whisper\dataset"))
 MAX_DATASET_MB = int(os.environ.get("MAX_DATASET_MB", "2000"))
+CLIP_ID_RE = re.compile(r"^\d{6}_[0-9a-f]{8}$")
+_clip_path_cache: dict[str, Path] = {}
 
 model_lock = threading.Lock()
 ds_lock = threading.Lock()
@@ -186,8 +189,43 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _resolve_clip_path(self, clip_id: str) -> Path | None:
+        if not CLIP_ID_RE.match(clip_id):
+            return None
+        cached = _clip_path_cache.get(clip_id)
+        if cached and cached.is_file():
+            return cached
+        clips_root = DATASET_DIR / "clips"
+        if not clips_root.is_dir():
+            return None
+        for p in sorted(clips_root.glob(f"*/{clip_id}.wav"), reverse=True):
+            if p.is_file():
+                _clip_path_cache[clip_id] = p
+                if len(_clip_path_cache) > 4000:
+                    _clip_path_cache.pop(next(iter(_clip_path_cache)))
+                return p
+        return None
+
     def do_GET(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/clip/"):
+            cid = path[len("/clip/"):].strip()
+            wav_p = self._resolve_clip_path(cid)
+            if not wav_p:
+                self._send_json(404, {"error": "clip not found"})
+                return
+            try:
+                data = wav_p.read_bytes()
+            except OSError:
+                self._send_json(404, {"error": "clip unreadable"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/dataset/stats":
             self._send_json(200, _dataset_stats())
             return
@@ -209,6 +247,31 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/dataset/correction":
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                if length <= 0 or length > 8192:
+                    self._send_json(400, {"error": "invalid body"})
+                    return
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                cid = str(body.get("clip_id") or "").strip()
+                corr_text = " ".join(str(body.get("text") or "").strip().split())[:500]
+                if not CLIP_ID_RE.match(cid) or not corr_text:
+                    self._send_json(400, {"error": "invalid clip_id or text"})
+                    return
+                DATASET_DIR.mkdir(parents=True, exist_ok=True)
+                with ds_lock:
+                    with open(DATASET_DIR / "corrections.jsonl", "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({
+                            "clip_id": cid,
+                            "text": corr_text,
+                            "orig_text": str(body.get("orig_text") or "")[:500],
+                            "ts": round(time.time(), 2),
+                        }, separators=(",", ":")) + "\n")
+                self._send_json(200, {"ok": True, "clip_id": cid})
+            except Exception as exc:
+                self._send_json(400, {"error": str(exc)[:120]})
+            return
         if parsed.path == "/dataset/label":
             try:
                 length = int(self.headers.get("Content-Length") or "0")
