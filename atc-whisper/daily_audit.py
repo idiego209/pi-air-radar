@@ -35,8 +35,9 @@ GARBLE_PATTERNS = {
     "lineup_err": r"\b(?:light up and wait|line up the way|out of wait|out of weight)\b",
     "hold_err": r"\b(?:whole short|old short|hold your echo|hold shirt)\b",
     "wind_err": r"\b(?:wind com|when calm|win calm|when com)\b",
-    "norcal_err": r"\b(?:north cal|nor call|northcall)\b",
-    "fix_err": r"\b(?:axle|aqmul|axmal|surfer|bodega|dumbo)\b",
+    "wind_gust_rwy": r"\bwind\s+\d{3}[\s,]+(?:at\s+)?\d{1,3}[lLrR]?[\s,]+(?:coast\s+)?\d{2}[lLrR]\b",
+    "norcal_err": r"\b(?:north cal|nor call|northcall|north coast parchment)\b",
+    "fix_err": r"\b(?:axle|aqmul|axmal|surfer|bodega|dumbo|tie[- ]?dye|tide eye)\b",
     "non_ascii": r"[^\x00-\x7F]",
 }
 UNMATCHED_RE = re.compile(r"\b([A-Za-z]{3,14})\s+(\d{3,4})\b")
@@ -95,6 +96,7 @@ def main() -> int:
     ap.add_argument("--max-backups", type=int, default=100)
     ap.add_argument("--days", type=int, default=1, help="Number of trailing local days ending yesterday (use 0 for today only)")
     ap.add_argument("--gpu-url", default="http://192.168.1.230:8091")
+    ap.add_argument("--out", default="", help="Optional output file path to write report")
     args = ap.parse_args()
 
     today = datetime.datetime.now(TZ).date()
@@ -148,7 +150,8 @@ def main() -> int:
             tstr = datetime.datetime.fromtimestamp(ts, TZ).strftime("%m-%d %H:%M")
             alerts.append(f"  {tstr} [{lbl}] {r.get('matched_callsign') or '-'}: {txt[:100]}")
 
-    print(f"=== ATC AUDIT ({start_day} .. {end_day}) ===")
+    lines: list[str] = []
+    lines.append(f"=== ATC AUDIT ({start_day} .. {end_day}) ===")
     for mod, s in sorted(by_mod.items()):
         if s["ok"] == 0 and not s["flt"]:
             continue
@@ -157,34 +160,40 @@ def main() -> int:
         mpct = round(100.0 * s["mat"] / max(s["ok"], 1), 1)
         c1pct = round(100.0 * s["c1"] / max(s["ok"], 1), 1)
         cpct = round(100.0 * s["cap8"] / max(s["ok"], 1), 1)
-        print(f"  MODEL {mod:20s} | ok={s['ok']:5d} match={mpct:4.1f}% c1={c1pct:4.1f}% p50={p50}ms cap>=7.9s={cpct:4.1f}% flt={dict(s['flt'])}")
+        lines.append(f"  MODEL {mod:20s} | ok={s['ok']:5d} match={mpct:4.1f}% c1={c1pct:4.1f}% p50={p50}ms cap>=7.9s={cpct:4.1f}% flt={dict(s['flt'])}")
 
-    print("  BY FEED:")
+    lines.append("  BY FEED:")
     for lbl, (tot, mat, ms) in sorted(by_feed.items()):
         ms.sort()
         p50 = ms[len(ms) // 2] if ms else None
-        print(f"    {lbl:8s}: ok={tot:5d} match={100.0*mat/max(tot,1):4.1f}% p50={p50}ms")
+        lines.append(f"    {lbl:8s}: ok={tot:5d} match={100.0*mat/max(tot,1):4.1f}% p50={p50}ms")
 
     if garbles:
-        print("  GARBLES:", dict(garbles.most_common(12)))
+        lines.append(f"  GARBLES: {dict(garbles.most_common(12))}")
     if hints:
-        print("  UNMATCHED HINTS:", hints.most_common(12))
-    print(f"  ALERTS ({len(alerts)}):")
+        lines.append(f"  UNMATCHED HINTS: {hints.most_common(12)}")
+    lines.append(f"  ALERTS ({len(alerts)}):")
     for a in alerts[-8:]:
-        print(a)
+        lines.append(a)
 
     if args.gpu_url:
         try:
             st = json.loads(urllib.request.urlopen(f"{args.gpu_url.rstrip('/')}/dataset/stats", timeout=3).read().decode())
-            print(f"  GPU DATASET: {st.get('clips')} clips ({st.get('labeled')} labeled) | {st.get('size_mb')}/{st.get('max_mb')} MB | days={st.get('days')}")
+            lines.append(f"  GPU DATASET: {st.get('clips')} clips ({st.get('labeled')} labeled) | {st.get('size_mb')}/{st.get('max_mb')} MB | days={st.get('days')}")
         except Exception as exc:
-            print(f"  GPU DATASET: unreachable ({exc})")
+            lines.append(f"  GPU DATASET: unreachable ({exc})")
 
     try:
         out = subprocess.check_output(["bash", "-c", "uptime | sed 's/.*load average/load average/'; free -h | awk '/Mem:/{print \"RAM avail: \"$7}'"], text=True).strip()
-        print("  HOMELAB:", " | ".join(ln.strip() for ln in out.splitlines()))
+        lines.append("  HOMELAB: " + " | ".join(ln.strip() for ln in out.splitlines()))
     except Exception:
         pass
+    report = "\n".join(lines) + "\n"
+    print(report, end="")
+    if args.out:
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(report, encoding="utf-8")
     return 0
 
 

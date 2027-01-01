@@ -116,6 +116,25 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
     t = re.sub(r"\bline\s+up\s+the\s+way\b", "line up and wait", t, flags=re.IGNORECASE)
     t = re.sub(r"\bcontact\s+power\b", "contact tower", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?:wind\s+com|when\s+calm|win\s+calm|when\s+com)\b", "wind calm", t, flags=re.IGNORECASE)
+    # Fix Whisper turning wind gusts into runway designators (e.g. "wind 060, 18L, 28R" -> "wind 060 at 18, gusts 28").
+    t = re.sub(
+        r"\bwind\s+(\d{3})[\s,]+(?:at\s+)?(\d{1,2})[lLrR][\s,]+(\d{2})[lLrR]\b",
+        r"wind \1 at \2, gusts \3",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(
+        r"\bwind\s+(\d{3})[\s,]+(?:at\s+)?(\d{1,2})\d?[\s,]+(?:coast|gusts?)\s+(\d{2})[lLrR]\b",
+        r"wind \1 at \2, gusts \3",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(
+        r"\bwind\s+(\d{3})[\s,]+(?:at\s+)?(\d{1,2})\d?[\s,]+(\d{2})[lLrR](?=[\s,]+runway\b)",
+        r"wind \1 at \2, gusts \3",
+        t,
+        flags=re.IGNORECASE,
+    )
     t = re.sub(r"\b(?:decent|attend|send)\s+and\s+maintain\b", "descend and maintain", t, flags=re.IGNORECASE)
     t = re.sub(r"\bflight\s+double\s+(\d{3})\b", r"flight level \1", t, flags=re.IGNORECASE)
     t = re.sub(
@@ -133,11 +152,13 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
     t = re.sub(r"\bnorth\s+(?:cal|call)\b", "NorCal", t, flags=re.IGNORECASE)
     t = re.sub(r"\bgo\s+round\b", "go around", t, flags=re.IGNORECASE)
     if station == "sfo":
+        t = re.sub(r"\b(?:north\s+(?:coast|side)|nor\s*call)[\s,]+(?:parchments?|departure)\b", "NorCal Departure", t, flags=re.IGNORECASE)
+        t = re.sub(r"\brunway\s+11([lLrR])\b", r"runway 1\1", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(from|via|on\s+the|to)\s+(?:the\s+)?surfer\b", r"\1 SERFR", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(via\s+the|on\s+the)\s+diamond(\s+(?:5|five))?\b", r"\1 DYAMD\2", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(from|direct|to|at)\s+axle\b", r"\1 AXMUL", t, flags=re.IGNORECASE)
         t = re.sub(
-            r"\b(?:RNAV|RNF|RNAF|R&S)(?:[\s,]+(?:to|2))?[\s,]+(?:tie[- ]?dye|tide\s+eye|tideye|tidye|tidi)\b",
+            r"\b(?:on\s+Apto|RNAV|RNF|RNAF|R&S)(?:[\s,]+(?:to|2))?[\s,-]+(?:tie[- ]?dye|tide\s+eye|tideye|tidye|tydi|tidi)\b",
             "RNAV to TYDYE",
             t,
             flags=re.IGNORECASE,

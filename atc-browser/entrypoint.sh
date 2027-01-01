@@ -39,6 +39,7 @@ user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.tabs.warnOnClose", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.sessionstore.interval", 600000);
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
@@ -51,6 +52,24 @@ user_pref("dom.ipc.processCount", 1);
 user_pref("toolkit.cosmeticAnimations.enabled", false);
 user_pref("general.smoothScroll", false);
 user_pref("network.prefetch-next", false);
+// Cap software WebRender repaint rate & streaming media RAM growth (Turnstile-safe).
+user_pref("layout.frame_rate", 4);
+user_pref("image.animation_mode", "none");
+user_pref("accessibility.force_disabled", 1);
+user_pref("browser.cache.disk.enable", false);
+user_pref("browser.cache.memory.capacity", 32768);
+user_pref("media.memory_cache_max_size", 8192);
+user_pref("media.cache_size", 16384);
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+EOF
+  mkdir -p "${profile_dir}/chrome"
+  cat > "${profile_dir}/chrome/userContent.css" <<'EOF'
+/* Hide heavy decorative ad slots without touching LiveATC player controls or Cloudflare checks. */
+ins.adsbygoogle,
+iframe[id^="aswift_"],
+div[id^="google_ads_iframe"] {
+  display: none !important;
+}
 EOF
 }
 
@@ -91,7 +110,7 @@ pids+=($!)
 sleep 1
 
 # 3. x11vnc (localhost only) + noVNC web UI on :6080.
-x11vnc -display "${DISPLAY}" -localhost -nopw -forever -shared -rfbport 5900 -noxdamage -quiet &
+x11vnc -display "${DISPLAY}" -localhost -nopw -forever -shared -rfbport 5900 -noxdamage -wait 100 -defer 100 -quiet &
 pids+=($!)
 websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 >/dev/null 2>&1 &
 pids+=($!)

@@ -26,8 +26,11 @@ AIRLINE_TELEPHONY: dict[str, tuple[str, ...]] = {
     "HAL": ("hawaiian",),
     "AAH": ("aloha", "cargo"),
     "FDY": ("southern", "sun air"),
-    "STT": ("trans", "mokulele"),
+    "STT": ("trans", "mokulele", "st thomas"),
     "MOK": ("mokulele",),
+    "MHO": ("mokulele",),
+    "MUI": ("transair", "trans air"),
+    "KMK": ("kamaka",),
     "QXE": ("horizon",),
     "NKS": ("spirit", "spirit wings"),
     "SCX": ("sun country",),
@@ -50,7 +53,7 @@ AIRLINE_TELEPHONY: dict[str, tuple[str, ...]] = {
     "DLH": ("lufthansa",),
     "AFR": ("air france",),
     "KLM": ("klm",),
-    "ACA": ("air canada",),
+    "ACA": ("air canada", "canada"),
     "WJA": ("westjet", "west jet"),
     "AMX": ("aeromexico", "aero mexico"),
     "VOI": ("volaris",),
@@ -351,6 +354,7 @@ def match_callsign(text: str, aircraft_list: list[dict[str, Any]]) -> dict[str, 
     if not text or not aircraft_list:
         return None
     by_cs: dict[str, dict[str, Any]] = {}
+    by_cs_norm: dict[str, dict[str, Any]] = {}
     by_reg: dict[str, dict[str, Any]] = {}
     by_num: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
     for ac in aircraft_list:
@@ -358,9 +362,18 @@ def match_callsign(text: str, aircraft_list: list[dict[str, Any]]) -> dict[str, 
         reg = str(ac.get("reg") or "").strip().upper()
         if cs:
             by_cs[cs] = ac
+            # Normalize leading zeros (e.g. KAL016 -> KAL16) and trailing letter suffix (ASA835A -> ASA835).
+            cs_nozero = re.sub(r"^([A-Z]{2,3})0+(\d)", r"\1\2", cs)
+            by_cs_norm.setdefault(cs_nozero, ac)
+            if re.match(r"^[A-Z]{3}\d{1,4}[A-Z]$", cs_nozero):
+                by_cs_norm.setdefault(cs_nozero[:-1], ac)
             m = re.match(r"^[A-Z]{2,3}(\d{1,4}[A-Z]?)$", cs)
             if m:
-                by_num[m.group(1)].append(ac)
+                raw_num = m.group(1)
+                by_num[raw_num].append(ac)
+                stripped_num = raw_num.lstrip("0") or raw_num
+                if stripped_num != raw_num and len(stripped_num) >= 2:
+                    by_num[stripped_num].append(ac)
         if reg:
             by_reg[reg] = ac
 
@@ -371,6 +384,13 @@ def match_callsign(text: str, aircraft_list: list[dict[str, Any]]) -> dict[str, 
         if up in by_cs:
             ac = by_cs[up]
             return {"hex": ac["hex"], "callsign": ac["callsign"], "phrase": phrase, "confidence": 1.0}
+        up_nozero = re.sub(r"^([A-Z]{2,3})0+(\d)", r"\1\2", up)
+        if up_nozero in by_cs_norm:
+            ac = by_cs_norm[up_nozero]
+            return {"hex": ac["hex"], "callsign": ac["callsign"], "phrase": phrase, "confidence": 0.98}
+        if re.match(r"^[A-Z]{3}\d{1,4}[A-Z]$", up_nozero) and up_nozero[:-1] in by_cs_norm:
+            ac = by_cs_norm[up_nozero[:-1]]
+            return {"hex": ac["hex"], "callsign": ac["callsign"], "phrase": phrase, "confidence": 0.95}
         if up in by_reg:
             ac = by_reg[up]
             return {"hex": ac["hex"], "callsign": ac["callsign"] or ac["reg"], "phrase": phrase, "confidence": 0.95}
@@ -379,7 +399,9 @@ def match_callsign(text: str, aircraft_list: list[dict[str, Any]]) -> dict[str, 
     for hint, phrase in candidates:
         m = re.match(r"^[A-Z]{2,3}(\d{2,4}[A-Z]?)$", hint.upper())
         if m:
-            matches = by_num.get(m.group(1)) or []
+            raw_num = m.group(1)
+            stripped_num = raw_num.lstrip("0") or raw_num
+            matches = by_num.get(raw_num) or (by_num.get(stripped_num) if len(stripped_num) >= 2 else None) or []
             if len(matches) == 1:
                 ac = matches[0]
                 return {"hex": ac["hex"], "callsign": ac["callsign"], "phrase": phrase, "confidence": 0.78}
@@ -454,6 +476,9 @@ DISPLAY_AIRLINE_NAME: dict[str, str] = {
     "FJI": "Fiji",
     "OAE": "Omni Air",
     "ATN": "Air Transport",
+    "MUI": "TransAir",
+    "KMK": "Kamaka",
+    "MHO": "Mokulele",
 }
 
 
@@ -465,7 +490,7 @@ def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]], v
             "Reef Runway, Koko Head, Molokai, EWABE, PERLY, PALAY, KEOLA, KAENA, OPIHI, BOOKE, BAMBO, JULLE, OPACA, ALANA, Juliet, Kilo. "
             "Good morning, radar contact, fly heading, vector visual approach, descend and maintain, climb and maintain, "
             "cross runway, hold short, line up and wait, cleared ILS, cleared to land, cleared for takeoff, "
-            "contact tower, wind calm, squawk, flight level 350, 6,000, 16,000, heavy. "
+            "contact tower, wind 060 at 18 gusts 28, wind calm, squawk, flight level 350, 6,000, 16,000, heavy. "
         )
     else:
         head = (
@@ -473,7 +498,7 @@ def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]], v
             "TYDYE, SSTIK, NIITE, PORTE, WESLA, TRUKN, AXMUL, CEPIN, MENLO, DUMBA, ARCHI, FAITH, SERFR, DYAMD, BDEGA, Quiet Bridge, RNAV. "
             "Fly heading, vector visual approach, descend and maintain, climb and maintain, visual separation, "
             "cross runway, hold short, line up and wait, cleared ILS, cleared to land, cleared for takeoff, "
-            "contact tower, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
+            "contact tower, wind 280 at 14 gusts 22, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
         )
     cs_examples: list[str] = []
     seen_cs: set[str] = set()

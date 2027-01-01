@@ -78,6 +78,12 @@ AIRLINE_NAMES: dict[str, str] = {
     "CES": "China Eastern",
     "CCA": "Air China",
     "CSN": "China Southern",
+    "MUI": "TransAir",
+    "KMK": "Kamaka Air",
+    "MHO": "Mokulele Airlines",
+    "STT": "Air St. Thomas",
+    "VOZ": "Virgin Australia",
+    "AUA": "Austrian Airlines",
 }
 
 AIRPORT_CITIES: dict[str, str] = {
@@ -127,7 +133,7 @@ def _redact(msg: str, api_key: str) -> str:
 class AirLabsManager:
     """Thread-safe AirLabs client backed by the shared cache.db SQLite database."""
 
-    HIT_TTL_SEC = 12 * 3600
+    HIT_TTL_SEC = 24 * 3600
     MISS_TTL_SEC = 2 * 3600
     ERROR_BACKOFF_SEC = 15 * 60
 
@@ -168,6 +174,14 @@ class AirLabsManager:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS airlabs_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
         self._conn.commit()
 
         self._preset_map: dict[str, dict[str, Any]] = {}
@@ -188,6 +202,7 @@ class AirLabsManager:
         self._queued: set[str] = set()
         self._last_sync_ts: dict[str, float] = {}
         self._last_sync_count = 0
+        self._load_sync_meta()
         self._last_error = ""
         self._backoff_until = 0.0
         self._stop_event = threading.Event()
@@ -203,6 +218,33 @@ class AirLabsManager:
 
     def _cfg(self) -> dict[str, Any]:
         return dict(self._get_config().get("airlabs") or {})
+
+    def _load_sync_meta(self) -> None:
+        with self._lock:
+            rows = self._conn.execute("SELECT key, value FROM airlabs_meta").fetchall()
+        for k, v in rows:
+            if k.startswith("sync_ts:"):
+                code = k.split(":", 1)[1]
+                fv = _safe_float(v)
+                if fv:
+                    self._last_sync_ts[code] = fv
+            elif k == "last_sync_count":
+                try:
+                    self._last_sync_count = int(v)
+                except (TypeError, ValueError):
+                    pass
+
+    def _save_sync_meta(self, code: str, ts: float, count: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO airlabs_meta (key, value) VALUES (?, ?)",
+                (f"sync_ts:{code}", f"{ts:.2f}"),
+            )
+            self._conn.execute(
+                "INSERT OR REPLACE INTO airlabs_meta (key, value) VALUES (?, ?)",
+                ("last_sync_count", str(count)),
+            )
+            self._conn.commit()
 
     def _usage_get(self, bucket: str) -> int:
         with self._lock:
@@ -254,7 +296,7 @@ class AirLabsManager:
             return (False, None)
         day_utc, payload, found, fetched_at = row
         ttl = self.HIT_TTL_SEC if found else self.MISS_TTL_SEC
-        if now - fetched_at > ttl or (found and day_utc != today):
+        if now - fetched_at > ttl:
             return (False, None)
         if not found:
             return (True, None)
@@ -426,8 +468,11 @@ class AirLabsManager:
                 if route:
                     self._put_route(cs, route)
                     stored += 1
-        self._last_sync_ts[code] = time.time()
-        self._last_sync_count = stored
+        now_ts = time.time()
+        if calls > 0:
+            self._last_sync_ts[code] = now_ts
+            self._last_sync_count = stored
+            self._save_sync_meta(code, now_ts, stored)
         return {"ok": calls > 0 and not self._last_error, "icao": code, "calls": calls, "stored": stored, "status": self.get_status()}
 
     def enqueue_fallback(self, callsign: str) -> None:
@@ -465,8 +510,14 @@ class AirLabsManager:
         cfg = self._cfg()
         day = _utc_day()
         mon = _utc_month()
+        now = time.time()
         with self._lock:
-            cached = int(self._conn.execute("SELECT COUNT(*) FROM airlabs_routes WHERE found = 1 AND day_utc = ?", (day,)).fetchone()[0])
+            cached = int(
+                self._conn.execute(
+                    "SELECT COUNT(*) FROM airlabs_routes WHERE found = 1 AND fetched_at >= ?",
+                    (now - self.HIT_TTL_SEC,),
+                ).fetchone()[0]
+            )
         return {
             "enabled": bool(cfg.get("enabled")),
             "configured": bool(str(cfg.get("api_key") or "").strip()),
