@@ -24,10 +24,10 @@ import urllib.request
 SAMPLE_RATE = 16000
 CHUNK_SEC = 0.2
 CHUNK_BYTES = int(SAMPLE_RATE * CHUNK_SEC) * 2  # s16le mono
-PREROLL_CHUNKS = 2
+PREROLL_CHUNKS = 3
 MIN_SPEECH_SEC = 0.8
-SOFT_SPLIT_SEC = 8.0
-SOFT_SILENCE_SEC = 0.4
+SOFT_SPLIT_SEC = 6.0
+SOFT_SILENCE_SEC = 0.35
 MAX_SPEECH_SEC = 12.0
 SILENCE_HANG_SEC = 0.6
 
@@ -38,8 +38,9 @@ LABEL = os.environ.get("TAP_LABEL", "LIVE AUDIO")
 STT_URL = os.environ.get("STT_URL", "http://atc-whisper:8090").rstrip("/")
 RADAR_URL = os.environ.get("RADAR_URL", "http://192.168.1.79:8080").rstrip("/")
 GATE_ACTIVE = os.environ.get("ATC_GATE_ACTIVE", "1").strip().lower() not in {"0", "false", "no", "off"}
-RMS_THRESHOLD = float(os.environ.get("ATC_VAD_RMS", "0.06"))
+RMS_THRESHOLD = float(os.environ.get("TAP_VAD_RMS") or os.environ.get("ATC_VAD_RMS", "0.06"))
 VAD_OVERRIDE_FILE = os.environ.get("ATC_VAD_FILE", "/home/atc/profiles/vad_rms")
+SINK_VAD_OVERRIDE_FILE = f"{VAD_OVERRIDE_FILE}_{SINK}"
 
 stop_event = threading.Event()
 send_queue: queue.Queue[tuple[bytes, float, float]] = queue.Queue(maxsize=4)
@@ -122,15 +123,15 @@ def sender_loop() -> None:
 
 
 def _read_vad_threshold(current: float) -> float:
-    try:
-        with open(VAD_OVERRIDE_FILE, "r", encoding="utf-8") as fh:
-            val = float(fh.read().strip())
-        if 0.001 <= val <= 0.9:
-            return val
-    except OSError:
-        return current
-    except ValueError:
-        return current
+    paths = (SINK_VAD_OVERRIDE_FILE,) if os.environ.get("TAP_VAD_RMS") else (SINK_VAD_OVERRIDE_FILE, VAD_OVERRIDE_FILE)
+    for path in paths:
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                val = float(fh.read().strip())
+            if 0.001 <= val <= 0.9:
+                return val
+        except (OSError, ValueError):
+            continue
     return current
 
 

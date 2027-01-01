@@ -41,8 +41,8 @@ RADAR_URL = os.environ.get("RADAR_URL", "http://192.168.1.79:8080").rstrip("/")
 REMOTE_STT_URL = os.environ.get("REMOTE_STT_URL", "").rstrip("/")
 MODEL_NAME = os.environ.get("WHISPER_MODEL", "base.en")
 BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "1"))
-REPETITION_PENALTY = float(os.environ.get("WHISPER_REPETITION_PENALTY", "1.05"))
-NO_REPEAT_NGRAM_SIZE = int(os.environ.get("WHISPER_NO_REPEAT_NGRAM_SIZE", "0"))
+REPETITION_PENALTY = float(os.environ.get("WHISPER_REPETITION_PENALTY", "1.08"))
+NO_REPEAT_NGRAM_SIZE = int(os.environ.get("WHISPER_NO_REPEAT_NGRAM_SIZE", "5"))
 CPU_THREADS = int(os.environ.get("WHISPER_THREADS", "4"))
 PORT = int(os.environ.get("PORT", "8090"))
 TRANSCRIPT_LOG = os.environ.get("TRANSCRIPT_LOG", "/app/logs/transcripts.jsonl")
@@ -117,11 +117,20 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
     t = re.sub(r"\b(?:wind\s+com|when\s+calm|win\s+calm|when\s+com)\b", "wind calm", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?:decent|attend|send)\s+and\s+maintain\b", "descend and maintain", t, flags=re.IGNORECASE)
     t = re.sub(r"\bflight\s+double\s+(\d{3})\b", r"flight level \1", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bsliding\s+(\d{3})\b", r"fly heading \1", t, flags=re.IGNORECASE)
+    t = re.sub(
+        r"\baircraft\s+(\d{1,2}[lLrR])\s+at\s+(Juliet|Kilo|Alpha|Bravo|Charlie|Delta|Echo|Foxtrot|Golf|Hotel|Lima|Mike|November|Quebec|Romeo|Sierra|Tango|Uniform|Victor|Whiskey|Yankee|Zulu)\b",
+        r"cross \1 at \2",
+        t,
+        flags=re.IGNORECASE,
+    )
     t = re.sub(r"\bnorth\s+(?:cal|call)\b", "NorCal", t, flags=re.IGNORECASE)
     t = re.sub(r"\bgo\s+round\b", "go around", t, flags=re.IGNORECASE)
     if station == "sfo":
         t = re.sub(r"\b(from|via|on\s+the|to)\s+(?:the\s+)?surfer\b", r"\1 SERFR", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(from|direct|to)\s+axle\b", r"\1 AXMUL", t, flags=re.IGNORECASE)
+        t = re.sub(r"\bRNAV\s+to\s+tie\s+dye\b", "RNAV to TIDYE", t, flags=re.IGNORECASE)
+        t = re.sub(r"\bafter\s+Archie\b", "after ARCHI", t, flags=re.IGNORECASE)
     return t
 
 
@@ -492,7 +501,7 @@ def _send_remote_label(clip_id: str, payload: dict[str, Any]) -> None:
 def _transcribe_with_backend(raw_pcm: bytes, audio_f32: np.ndarray, station: str, label: str = "", view: str = "") -> tuple[str, str, str]:
     prompt = ""
     try:
-        res = _http_get_json(f"{RADAR_URL}/api/atc/prompt?station={station}", timeout=3.0)
+        res = _http_get_json(f"{RADAR_URL}/api/atc/prompt?station={station}&view={urllib.parse.quote(view or '')}", timeout=3.0)
         prompt = str(res.get("prompt") or "")
     except Exception:
         pass

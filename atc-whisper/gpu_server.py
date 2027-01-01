@@ -55,8 +55,8 @@ MODEL_LABEL = os.environ.get("WHISPER_MODEL_LABEL", "").strip() or (
 )
 COMPUTE_TYPE = os.environ.get("WHISPER_COMPUTE_TYPE", "float16")
 BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "5"))
-REPETITION_PENALTY = float(os.environ.get("WHISPER_REPETITION_PENALTY", "1.05"))
-NO_REPEAT_NGRAM_SIZE = int(os.environ.get("WHISPER_NO_REPEAT_NGRAM_SIZE", "0"))
+REPETITION_PENALTY = float(os.environ.get("WHISPER_REPETITION_PENALTY", "1.08"))
+NO_REPEAT_NGRAM_SIZE = int(os.environ.get("WHISPER_NO_REPEAT_NGRAM_SIZE", "5"))
 VAD_FILTER = os.environ.get("WHISPER_VAD_FILTER", "1").strip().lower() not in {"0", "false", "no", "off"}
 PORT = int(os.environ.get("PORT", "8091"))
 RADAR_URL = os.environ.get("RADAR_URL", "http://192.168.1.79:8080").rstrip("/")
@@ -327,7 +327,7 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
         b64_prompt = self.headers.get("X-Atc-Prompt-B64") or ""
         if b64_prompt:
             try:
-                prompt = base64.b64decode(b64_prompt.encode("ascii")).decode("utf-8")[:700]
+                prompt = base64.b64decode(b64_prompt.encode("ascii")).decode("utf-8")[:800]
             except Exception:
                 prompt = ""
         if not prompt:

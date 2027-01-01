@@ -457,24 +457,27 @@ DISPLAY_AIRLINE_NAME: dict[str, str] = {
 }
 
 
-def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]]) -> str:
+def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]], view: str = "arr") -> str:
     """Build a concise Whisper initial_prompt primed with ATC phraseology and active spoken callsigns."""
     if station_id == "hnl":
         head = (
-            "Honolulu Tower, Honolulu Approach, Departure, PHNL, runway 8L, 8R, 26L, 26R, 4L, 4R, 22L, 22R, Reef Runway. "
-            "Descend and maintain, climb and maintain, heading, visual separation, hold short, line up and wait, "
-            "cleared ILS, cleared to land, cleared for takeoff, contact tower, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
+            "HCF Approach, HCF Departure, Honolulu Tower, PHNL, runway 8L, 8R, 26L, 26R, 4L, 4R, 22L, 22R, "
+            "Reef Runway, Juliet, Kilo. "
+            "Good morning, radar contact, fly heading, vector visual approach, descend and maintain, climb and maintain, "
+            "cross runway, hold short, line up and wait, cleared ILS, cleared to land, cleared for takeoff, "
+            "contact tower, wind calm, squawk, flight level 350, 6,000, 16,000, heavy. "
         )
     else:
         head = (
             "San Francisco Tower, NorCal Approach, Departure, KSFO, runway 28L, 28R, 10L, 10R, 1L, 1R, 19L, 19R, "
-            "FAITH, CEPIN, MENLO, DUMBA, AXMUL, BERKS, BDEGA, SERFR. "
-            "Descend and maintain, climb and maintain, heading, visual separation, hold short, line up and wait, "
-            "cleared ILS, cleared to land, cleared for takeoff, contact tower, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
+            "FAITH, CEPIN, MENLO, DUMBA, AXMUL, BERKS, BDEGA, SERFR, ARCHI, TIDYE, TRUKN, Quiet Bridge, RNAV. "
+            "Fly heading, vector visual approach, descend and maintain, climb and maintain, visual separation, "
+            "cross runway, hold short, line up and wait, cleared ILS, cleared to land, cleared for takeoff, "
+            "contact tower, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
         )
     cs_examples: list[str] = []
     seen_cs: set[str] = set()
-    for ac in aircraft_list[:40]:
+    for ac in aircraft_list[:60]:
         cs = str(ac.get("callsign") or "").strip().upper()
         if not cs or cs in seen_cs:
             continue
@@ -482,6 +485,8 @@ def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]]) -
         if not m:
             continue
         prefix, num = m.group(1), m.group(2)
+        if prefix == "OPS":
+            continue
         tele = AIRLINE_TELEPHONY.get(prefix)
         if not tele:
             # Skip unpronounced raw ICAO codes (e.g. TAI562) that bias Whisper toward letter salad.
@@ -492,7 +497,7 @@ def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]]) -
         if len(cs_examples) >= 14:
             break
     body = ", ".join(cs_examples)
-    return (head + ("Active: " + body + "." if body else "")).strip()[:650]
+    return (head + ("Active: " + body + "." if body else "")).strip()[:760]
 
 
 class AtcManager:

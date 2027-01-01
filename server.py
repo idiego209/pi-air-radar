@@ -1069,8 +1069,9 @@ class RadarEngine:
         cfg = self.get_config()
         sp = self._station_params(cfg, station_id)
         lat0, lon0, radius_nm = sp["lat"], sp["lon"], sp["radius_nm"]
-        # Query slightly past the ring so edge targets don't pop in/out abruptly.
-        query_dist = min(250, int(math.ceil(radius_nm * 1.15)))
+        # Always poll at least 45 NM so ATC matching/prompting sees outer approach traffic
+        # even when the display is zoomed tightly into the runways.
+        query_dist = min(250, max(45, int(math.ceil(radius_nm * 1.15))))
         now = time.time()
         with self._lock:
             st = self._stations[station_id]
@@ -1315,6 +1316,8 @@ class RadarEngine:
             poll_count = st["poll_count"]
 
         sp = self._station_params(cfg, sid, view_id)
+        display_limit_nm = max(sp["radius_nm"] * 1.25, 4.0)
+        aircraft_copy = [ac for ac in aircraft_copy if float(ac.get("dist_nm") or 0.0) <= display_limit_nm]
         ap_code = sp["airport_code"]
         if last_ok and now - last_ok > max(30.0, cfg["poll_interval_sec"] * 4.5):
             status = "stale"
@@ -1430,6 +1433,18 @@ class RadarEngine:
             except OSError:
                 continue
         return ":".join(parts)
+
+    def get_atc_aircraft(self, station: str | None = None, view: str = "arr") -> list[dict[str, Any]]:
+        """Return all tracked aircraft within 45 NM for ATC prompt/matching (independent of display zoom)."""
+        sid = self._normalize_station_id(station)
+        with self._lock:
+            st = self._stations[sid]
+            ac_list = [dict(ac) for ac in st["aircraft"].values() if float(ac.get("dist_nm") or 0.0) <= 45.0]
+        if view == "dep":
+            ac_list.sort(key=lambda a: (float(a.get("dist_nm") or 99.0),))
+        else:
+            ac_list.sort(key=lambda a: (bool(a.get("on_ground")), float(a.get("dist_nm") or 99.0)))
+        return ac_list
 
     def get_aircraft(self, hx: str, station: str | None = None) -> dict[str, Any] | None:
         hx = hx.strip().lower()
@@ -1609,8 +1624,10 @@ def make_handler(engine: RadarEngine):
             if path == "/api/atc/prompt":
                 qs = urllib.parse.parse_qs(parsed.query)
                 station = "hnl" if (qs.get("station") or ["sfo"])[0] == "hnl" else "sfo"
-                st_data = engine.get_state(station, "arr")
-                self._send_json(200, {"station": station, "prompt": build_whisper_prompt(station, st_data.get("aircraft") or [])})
+                view = str((qs.get("view") or [""])[0]).strip()
+                vmode = "dep" if view in {"sfo_dep", "hnl_dep", "dep"} else "arr"
+                ac_list = engine.get_atc_aircraft(station, view=vmode)
+                self._send_json(200, {"station": station, "prompt": build_whisper_prompt(station, ac_list, view=vmode)})
                 return
             if path == "/api/atc/stt-health":
                 stt_url = str(((engine.get_config().get("atc") or {}).get("stt_url")) or "").strip().rstrip("/")
@@ -1809,11 +1826,11 @@ def make_handler(engine: RadarEngine):
                         raise ValueError("Invalid view id.")
                     station_id = "hnl" if view_id in {"hnl", "hnl_dep"} else "sfo"
                     view_mode = "dep" if view_id in {"sfo_dep", "hnl_dep"} else "arr"
-                    st_data = engine.get_state(station_id, view_mode)
+                    atc_ac = engine.get_atc_aircraft(station_id, view=view_mode)
                     entry = engine.atc.ingest_caption(
                         view_id,
                         str(raw.get("text") or ""),
-                        st_data.get("aircraft") or [],
+                        atc_ac,
                         label=str(raw.get("label") or ""),
                         ts=safe_float(raw.get("ts")),
                     )

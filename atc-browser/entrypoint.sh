@@ -138,22 +138,22 @@ launch_ff atc_hnl_app hnl_app atc-hnl-app "${HNL_APP_URL:-}"
 
 # 5. Start one isolated audio tap per sink -> atc-whisper (proxies to GamingPC GPU).
 TAP_SINK=atc_sfo_twr TAP_VIEW="${TWR_VIEW:-sfo_dep}" TAP_STATION="${TWR_STATION:-sfo}" \
-  TAP_LABEL="${TWR_LABEL:-SFO TWR}" python3 /app/tap.py &
+  TAP_LABEL="${TWR_LABEL:-SFO TWR}" TAP_VAD_RMS="${SFO_TWR_VAD_RMS:-0.028}" python3 /app/tap.py &
 pids+=($!)
 
 TAP_SINK=atc_sfo_app TAP_VIEW="${APP_VIEW:-radar}" TAP_STATION="${APP_STATION:-sfo}" \
-  TAP_LABEL="${APP_LABEL:-SFO APP}" python3 /app/tap.py &
+  TAP_LABEL="${APP_LABEL:-SFO APP}" TAP_VAD_RMS="${SFO_APP_VAD_RMS:-0.070}" python3 /app/tap.py &
 pids+=($!)
 
 if [ -n "${HNL_TWR_URL:-}" ]; then
   TAP_SINK=atc_hnl_twr TAP_VIEW="${HNL_TWR_VIEW:-hnl_dep}" TAP_STATION="${HNL_TWR_STATION:-hnl}" \
-    TAP_LABEL="${HNL_TWR_LABEL:-HNL TWR}" python3 /app/tap.py &
+    TAP_LABEL="${HNL_TWR_LABEL:-HNL TWR}" TAP_VAD_RMS="${HNL_TWR_VAD_RMS:-0.022}" python3 /app/tap.py &
   pids+=($!)
 fi
 
 if [ -n "${HNL_APP_URL:-}" ]; then
   TAP_SINK=atc_hnl_app TAP_VIEW="${HNL_APP_VIEW:-hnl}" TAP_STATION="${HNL_APP_STATION:-hnl}" \
-    TAP_LABEL="${HNL_APP_LABEL:-HNL APP}" python3 /app/tap.py &
+    TAP_LABEL="${HNL_APP_LABEL:-HNL APP}" TAP_VAD_RMS="${HNL_APP_VAD_RMS:-0.032}" python3 /app/tap.py &
   pids+=($!)
 fi
 
