@@ -52,6 +52,7 @@ DIGEST_DIR = os.environ.get("DIGEST_DIR", "/app/logs/digests")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "")
 VAD_FILTER = os.environ.get("WHISPER_VAD_FILTER", "1").strip().lower() not in {"0", "false", "no", "off"}
+AGC_ENABLED = os.environ.get("WHISPER_AGC", "1").strip().lower() not in {"0", "false", "no", "off"}
 _TEMP_RAW = os.environ.get("WHISPER_TEMPERATURE", "0.0").strip()
 TEMPERATURES: float | list[float] = (
     [float(x) for x in _TEMP_RAW.split(",") if x.strip()]
@@ -117,7 +118,12 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
     t = re.sub(r"\b(?:wind\s+com|when\s+calm|win\s+calm|when\s+com)\b", "wind calm", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?:decent|attend|send)\s+and\s+maintain\b", "descend and maintain", t, flags=re.IGNORECASE)
     t = re.sub(r"\bflight\s+double\s+(\d{3})\b", r"flight level \1", t, flags=re.IGNORECASE)
-    t = re.sub(r"\bsliding\s+(\d{3})\b", r"fly heading \1", t, flags=re.IGNORECASE)
+    t = re.sub(
+        r"\b(?:sliding|flying|flighting)\s+(\d{3})(?!\s*(?:knots?|kts?|miles?|feet|ft|thousand))\b",
+        r"fly heading \1",
+        t,
+        flags=re.IGNORECASE,
+    )
     t = re.sub(
         r"\baircraft\s+(\d{1,2}[lLrR])\s+at\s+(Juliet|Kilo|Alpha|Bravo|Charlie|Delta|Echo|Foxtrot|Golf|Hotel|Lima|Mike|November|Quebec|Romeo|Sierra|Tango|Uniform|Victor|Whiskey|Yankee|Zulu)\b",
         r"cross \1 at \2",
@@ -129,8 +135,10 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
     if station == "sfo":
         t = re.sub(r"\b(from|via|on\s+the|to)\s+(?:the\s+)?surfer\b", r"\1 SERFR", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(from|direct|to)\s+axle\b", r"\1 AXMUL", t, flags=re.IGNORECASE)
-        t = re.sub(r"\bRNAV\s+to\s+tie\s+dye\b", "RNAV to TIDYE", t, flags=re.IGNORECASE)
+        t = re.sub(r"\bRNAV\s+(?:to|2),?\s*(?:tie[- ]?dye|tide\s+eye|tidi)\b", "RNAV to TIDYE", t, flags=re.IGNORECASE)
         t = re.sub(r"\bafter\s+Archie\b", "after ARCHI", t, flags=re.IGNORECASE)
+    elif station == "hnl":
+        t = re.sub(r"\b(?:ACF|VHF|8CF|8T|ATF)\s+(Approach|Departure)\b", r"HCF \1", t, flags=re.IGNORECASE)
     return t
 
 
@@ -396,15 +404,24 @@ def _query_logs(
 
 
 def _prepare_audio(audio_f32: np.ndarray) -> np.ndarray:
-    """Remove DC offset and softly normalize very hot or quiet VHF clips."""
+    """Remove DC offset and level quiet pilot readbacks against loud controllers."""
     if audio_f32.size == 0:
         return audio_f32
     x = audio_f32 - float(np.mean(audio_f32))
-    rms = float(np.sqrt(np.mean(x * x)))
-    if rms > 0.14:
-        x = x * (0.12 / rms)
-    elif 0.002 < rms < 0.04:
-        x = x * min(3.5, 0.08 / rms)
+    if AGC_ENABLED and x.size > 1600:
+        win = 8000
+        pad = win // 2
+        sq = np.pad(x * x, (pad, pad), mode="edge")
+        cs = np.cumsum(np.insert(sq, 0, 0.0), dtype=np.float64)
+        env = np.sqrt(np.maximum((cs[win:] - cs[:-win]) / win, 1e-8))[:x.size]
+        gain = np.where(env > 0.02, np.clip(0.12 / env, 0.4, 3.0), 1.0)
+        x = x * gain.astype(np.float32)
+    else:
+        rms = float(np.sqrt(np.mean(x * x)))
+        if rms > 0.14:
+            x = x * (0.12 / rms)
+        elif 0.002 < rms < 0.04:
+            x = x * min(3.5, 0.08 / rms)
     peak = float(np.max(np.abs(x)))
     if peak > 0.95:
         x = x * (0.95 / peak)

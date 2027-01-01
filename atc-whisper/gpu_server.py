@@ -54,10 +54,11 @@ MODEL_LABEL = os.environ.get("WHISPER_MODEL_LABEL", "").strip() or (
     Path(MODEL_NAME).parent.name if Path(MODEL_NAME).is_dir() else MODEL_NAME
 )
 COMPUTE_TYPE = os.environ.get("WHISPER_COMPUTE_TYPE", "float16")
-BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "5"))
+BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "3"))
 REPETITION_PENALTY = float(os.environ.get("WHISPER_REPETITION_PENALTY", "1.08"))
 NO_REPEAT_NGRAM_SIZE = int(os.environ.get("WHISPER_NO_REPEAT_NGRAM_SIZE", "5"))
 VAD_FILTER = os.environ.get("WHISPER_VAD_FILTER", "1").strip().lower() not in {"0", "false", "no", "off"}
+AGC_ENABLED = os.environ.get("WHISPER_AGC", "1").strip().lower() not in {"0", "false", "no", "off"}
 PORT = int(os.environ.get("PORT", "8091"))
 RADAR_URL = os.environ.get("RADAR_URL", "http://192.168.1.79:8080").rstrip("/")
 SAVE_DATASET = os.environ.get("SAVE_DATASET", "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -159,11 +160,21 @@ def _prepare_audio(audio_f32: np.ndarray) -> np.ndarray:
     if audio_f32.size == 0:
         return audio_f32
     x = audio_f32 - float(np.mean(audio_f32))
-    rms = float(np.sqrt(np.mean(x * x)))
-    if rms > 0.14:
-        x = x * (0.12 / rms)
-    elif 0.002 < rms < 0.04:
-        x = x * min(3.5, 0.08 / rms)
+    if AGC_ENABLED and x.size > 1600:
+        # Smooth 0.5s sliding-window AGC so quiet pilot readbacks match loud controllers.
+        win = 8000
+        pad = win // 2
+        sq = np.pad(x * x, (pad, pad), mode="edge")
+        cs = np.cumsum(np.insert(sq, 0, 0.0), dtype=np.float64)
+        env = np.sqrt(np.maximum((cs[win:] - cs[:-win]) / win, 1e-8))[:x.size]
+        gain = np.where(env > 0.02, np.clip(0.12 / env, 0.4, 3.0), 1.0)
+        x = x * gain.astype(np.float32)
+    else:
+        rms = float(np.sqrt(np.mean(x * x)))
+        if rms > 0.14:
+            x = x * (0.12 / rms)
+        elif 0.002 < rms < 0.04:
+            x = x * min(3.5, 0.08 / rms)
     peak = float(np.max(np.abs(x)))
     if peak > 0.95:
         x = x * (0.95 / peak)
@@ -245,6 +256,7 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
             "repetition_penalty": REPETITION_PENALTY,
             "no_repeat_ngram_size": NO_REPEAT_NGRAM_SIZE,
             "vad_filter": VAD_FILTER,
+            "agc": AGC_ENABLED,
             "save_dataset": SAVE_DATASET,
             "stats": snap,
         })
