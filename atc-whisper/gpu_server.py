@@ -49,6 +49,9 @@ from faster_whisper import WhisperModel  # noqa: E402
 
 SAMPLE_RATE = 16000
 MODEL_NAME = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
+MODEL_LABEL = os.environ.get("WHISPER_MODEL_LABEL", "").strip() or (
+    Path(MODEL_NAME).parent.name if Path(MODEL_NAME).is_dir() else MODEL_NAME
+)
 COMPUTE_TYPE = os.environ.get("WHISPER_COMPUTE_TYPE", "float16")
 BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "3"))
 VAD_FILTER = os.environ.get("WHISPER_VAD_FILTER", "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -112,7 +115,7 @@ def _save_dataset_clip(raw_pcm: bytes, station: str, label: str, view: str, prom
                 "station": station,
                 "label": label,
                 "view": view,
-                "model": MODEL_NAME,
+                "model": MODEL_LABEL,
                 "elapsed_ms": elapsed_ms,
                 "dur_s": dur_s,
                 "rms": round(rms, 4),
@@ -195,7 +198,7 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
             snap = dict(stats)
         self._send_json(200, {
             "ok": model is not None,
-            "model": MODEL_NAME,
+            "model": MODEL_LABEL,
             "device": "cuda",
             "compute_type": COMPUTE_TYPE,
             "beam_size": BEAM_SIZE,
@@ -302,7 +305,7 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
         self._send_json(200, {
             "ok": True,
             "text": text,
-            "model": MODEL_NAME,
+            "model": MODEL_LABEL,
             "device": "cuda",
             "elapsed_ms": elapsed_ms,
             "clip_id": clip_id,
@@ -311,7 +314,7 @@ class GpuWhisperHandler(BaseHTTPRequestHandler):
 
 def main() -> None:
     global model
-    print(f"Loading faster-whisper '{MODEL_NAME}' (cuda, {COMPUTE_TYPE})...", flush=True)
+    print(f"Loading faster-whisper '{MODEL_LABEL}' ({MODEL_NAME}, cuda, {COMPUTE_TYPE})...", flush=True)
     model = WhisperModel(MODEL_NAME, device="cuda", compute_type=COMPUTE_TYPE)
     # Warm up CUDA kernels so the first real call is fast.
     _ = list(model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), language="en", beam_size=1)[0])
