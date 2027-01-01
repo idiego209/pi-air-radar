@@ -50,6 +50,7 @@ AIRLINE_TELEPHONY: dict[str, tuple[str, ...]] = {
     "QFA": ("qantas",),
     "ANZ": ("new zealand",),
     "BAW": ("speedbird", "british"),
+    "VIR": ("virgin",),
     "DLH": ("lufthansa",),
     "AFR": ("air france",),
     "KLM": ("klm",),
@@ -471,6 +472,7 @@ DISPLAY_AIRLINE_NAME: dict[str, str] = {
     "SCX": "Sun Country",
     "CAL": "Dynasty",
     "BAW": "Speedbird",
+    "VIR": "Virgin",
     "EJA": "ExecJet",
     "LXJ": "Flexjet",
     "FJI": "Fiji",
@@ -483,22 +485,20 @@ DISPLAY_AIRLINE_NAME: dict[str, str] = {
 
 
 def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]], view: str = "arr") -> str:
-    """Build a concise Whisper initial_prompt primed with ATC phraseology and active spoken callsigns."""
+    """Build a concise sentence-style Whisper initial_prompt (<224 tokens) with live active callsigns."""
     if station_id == "hnl":
         head = (
-            "HCF Approach, HCF Departure, Honolulu Tower, PHNL, runway 8L, 8R, 26L, 26R, 4L, 4R, 22L, 22R, "
-            "Reef Runway, Koko Head, Molokai, EWABE, PERLY, PALAY, KEOLA, KAENA, OPIHI, BOOKE, BAMBO, JULLE, OPACA, ALANA, Juliet, Kilo. "
-            "Good morning, radar contact, fly heading, vector visual approach, descend and maintain, climb and maintain, "
-            "cross runway, hold short, line up and wait, cleared ILS, cleared to land, cleared for takeoff, "
-            "contact tower, wind 060 at 18 gusts 28, wind calm, squawk, flight level 350, 6,000, 16,000, heavy. "
+            "Honolulu Tower runway 8R cleared for takeoff. Reef Runway 8L cleared to land wind 060 at 18 gusts 28. "
+            "HCF Approach radar contact fly heading 240 vectors for the visual or ILS Runway 8L cross EWABE and PERLY at 2,000. "
+            "HCF Departure climb and maintain 16,000 proceed direct PALAY KEOLA OPIHI via KAENA BOOKE BAMBO JULLE OPACA ALANA Koko Head Molokai. "
+            "Hold short taxiway Juliet Kilo contact Honolulu Tower 118.1 FL350. "
         )
     else:
         head = (
-            "San Francisco Tower, NorCal Approach, Departure, KSFO, runway 28L, 28R, 10L, 10R, 1L, 1R, 19L, 19R, "
-            "TYDYE, SSTIK, NIITE, PORTE, WESLA, TRUKN, AXMUL, CEPIN, MENLO, DUMBA, ARCHI, FAITH, SERFR, DYAMD, BDEGA, Quiet Bridge, RNAV. "
-            "Fly heading, vector visual approach, descend and maintain, climb and maintain, visual separation, "
-            "cross runway, hold short, line up and wait, cleared ILS, cleared to land, cleared for takeoff, "
-            "contact tower, wind 280 at 14 gusts 22, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
+            "San Francisco Tower runway 1R RNAV to TYDYE cleared for takeoff. Runway 1L RNAV to SSTIK line up and wait. "
+            "NorCal Approach descend via the DYAMD or SERFR arrival cross ARCHI at 6,000 cleared Quiet Bridge Visual Runway 28R. "
+            "Cleared Tip Toe Visual or Bayshore Visual Runway 28L cross AXMUL and CEPIN at 180 knots. "
+            "Via BDEGA PIRAT EDDYY DUMBA MENLO SIDBY STLER CEDES PORTE NIITE WESLA TRUKN contact San Francisco Tower 120.5 wind 280 at 14 gusts 22 FL350. "
         )
     cs_examples: list[str] = []
     seen_cs: set[str] = set()

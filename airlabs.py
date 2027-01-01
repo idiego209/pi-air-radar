@@ -53,6 +53,7 @@ AIRLINE_NAMES: dict[str, str] = {
     "AFR": "Air France",
     "DLH": "Lufthansa",
     "BAW": "British Airways",
+    "VIR": "Virgin Atlantic",
     "KLM": "KLM Royal Dutch",
     "ACA": "Air Canada",
     "WJA": "WestJet",

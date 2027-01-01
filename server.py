@@ -117,6 +117,8 @@ PRESET_WAYPOINTS = [
     {"code": "BDEGA", "name": "BDEGA STAR Fix", "lat": 37.8231, "lon": -122.5922, "kind": "fix"},
     {"code": "LOZIT", "name": "BDEGA North Arrival Fix", "lat": 37.8993, "lon": -122.6732, "kind": "fix"},
     {"code": "STINS", "name": "Coastal Arrival Fix", "lat": 37.8233, "lon": -122.7567, "kind": "fix"},
+    {"code": "STLER", "name": "STLER Coastal Arrival Fix", "lat": 37.7014, "lon": -122.7111, "kind": "fix"},
+    {"code": "PIRAT", "name": "PIRAT STAR Fix SW", "lat": 37.2576, "lon": -122.8634, "kind": "fix"},
     {"code": "SSTIK", "name": "SSTIK RNAV SID Fix", "lat": 37.6783, "lon": -122.3617, "kind": "fix"},
     {"code": "TYDYE", "name": "RWY 1R RNAV Dep Fix", "lat": 37.6893, "lon": -122.2689, "kind": "fix"},
     {"code": "TRUKN", "name": "Departure Fix NE", "lat": 37.7176, "lon": -122.2146, "kind": "fix"},
@@ -127,6 +129,8 @@ PRESET_WAYPOINTS = [
     {"code": "WAMMY", "name": "West Oceanic Dep Fix", "lat": 37.5411, "lon": -122.7241, "kind": "fix"},
     {"code": "HADLY", "name": "SW Coastal Dep Fix", "lat": 37.4024, "lon": -122.5756, "kind": "fix"},
     {"code": "BOLDR", "name": "Big Sur STAR Fix", "lat": 37.1708, "lon": -122.0761, "kind": "fix"},
+    {"code": "CEDES", "name": "CEDES DYAMD STAR Fix", "lat": 37.5508, "lon": -121.6246, "kind": "fix"},
+    {"code": "RISTI", "name": "RISTI East Arrival Fix", "lat": 37.6081, "lon": -121.5333, "kind": "fix"},
     {"code": "MOVDD", "name": "East Arrival Fix", "lat": 37.6614, "lon": -121.4482, "kind": "fix"},
     # Honolulu (PHNL) VOR/VORTACs
     {"code": "CKH", "name": "Koko Head VORTAC", "lat": 21.2653, "lon": -157.7031, "kind": "vor"},

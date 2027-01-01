@@ -95,7 +95,7 @@ ATC_CONTENT_RE = re.compile(
     r"affirm|unable|wind|altimeter|gust|visual|ils|runway|taxi|cross|position|"
     r"traffic|feet|knots|miles|final|base|downwind|go around|going around|missed|"
     r"ident|squawk|heavy|super|line up|wait|speed|reduce|direct|expedite|frequency|"
-    r"good day|radar|vector|vectors|separation|caution|wake|turbulence)\b",
+    r"good day|radar|vector|vectors|separation|caution|wake|turbulence|fl\d{3})\b",
     re.IGNORECASE,
 )
 CLIP_ID_RE = re.compile(r"^\d{6}_[0-9a-f]{8}$")
@@ -136,7 +136,20 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
         flags=re.IGNORECASE,
     )
     t = re.sub(r"\b(?:decent|attend|send)\s+and\s+maintain\b", "descend and maintain", t, flags=re.IGNORECASE)
-    t = re.sub(r"\bflight\s+double\s+(\d{3})\b", r"flight level \1", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bflight\s+(?:level|double)\s+(\d{3})\b", r"FL\1", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bniner\b", "9", t, flags=re.IGNORECASE)
+    t = re.sub(
+        r"\btwo[- ]way\s+(left|right)\b",
+        lambda m: "28L" if m.group(1).lower() == "left" else "28R",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(
+        r"\b(runway|rwy|visual|ils|bridge|land|takeoff|take\s+off|cross|short|approach|into|for|on)\s+(?:the\s+)?(?:two|to)[- ]eight\s+(left|right)\b",
+        lambda m: f"{m.group(1)} 28{'L' if m.group(2).lower() == 'left' else 'R'}",
+        t,
+        flags=re.IGNORECASE,
+    )
     t = re.sub(
         r"\b(?:sliding|flying|flighting)\s+(\d{3})(?!\s*(?:knots?|kts?|miles?|feet|ft|thousand))\b",
         r"fly heading \1",
@@ -152,10 +165,19 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
     t = re.sub(r"\bnorth\s+(?:cal|call)\b", "NorCal", t, flags=re.IGNORECASE)
     t = re.sub(r"\bgo\s+round\b", "go around", t, flags=re.IGNORECASE)
     if station == "sfo":
-        t = re.sub(r"\b(?:north\s+(?:coast|side)|nor\s*call)[\s,]+(?:parchments?|departure)\b", "NorCal Departure", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(?:north\s*(?:coast|side)|nor\s*call)[\s,]+(?:parchments?|departure)\b", "NorCal Departure", t, flags=re.IGNORECASE)
         t = re.sub(r"\brunway\s+11([lLrR])\b", r"runway 1\1", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(?:cloud|required)\s+bridge\b", "Quiet Bridge", t, flags=re.IGNORECASE)
+        t = re.sub(r"\bdown\s+on\s+(?:the\s+)?quiet\s+bridge(?:\s+visual)?\b", "cleared Quiet Bridge Visual", t, flags=re.IGNORECASE)
+        t = re.sub(r"\bclear(?:ed)?\s+(?:to\s+|for\s+)?(?:the\s+)?quiet\s+bridge(?:\s*,?\s*visual)?\b", "cleared Quiet Bridge Visual", t, flags=re.IGNORECASE)
+        t = re.sub(r"\btip[- ]?toe(?:\s+visual)?\b", "Tip Toe Visual", t, flags=re.IGNORECASE)
+        t = re.sub(r"\bbay\s*shore\s+visual\b", "Bayshore Visual", t, flags=re.IGNORECASE)
+        t = re.sub(r"\bfms\s+bridge(?:\s+visual)?\b", "FMS Bridge Visual", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(from|via|on\s+the|to)\s+(?:the\s+)?surfer\b", r"\1 SERFR", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(via\s+the|on\s+the)\s+diamond(\s+(?:5|five))?\b", r"\1 DYAMD\2", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(via|on\s+the|direct(?:\s+to)?|after|cross|from|to)\s+(?:the\s+)?bodega\b", r"\1 BDEGA", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(via|on\s+the|direct(?:\s+to)?|after|cross|from|to)\s+(?:the\s+)?pirate\b", r"\1 PIRAT", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(via|direct(?:\s+to)?|after|cross|at|from|to)\s+eddie\b", r"\1 EDDYY", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(from|direct|to|at)\s+axle\b", r"\1 AXMUL", t, flags=re.IGNORECASE)
         t = re.sub(
             r"\b(?:on\s+Apto|RNAV|RNF|RNAF|R&S)(?:[\s,]+(?:to|2))?[\s,-]+(?:tie[- ]?dye|tide\s+eye|tideye|tidye|tydi|tidi)\b",
@@ -164,14 +186,14 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
             flags=re.IGNORECASE,
         )
         t = re.sub(
-            r"\b(?:RNAV|RNF|RNAF|R&S)(?:[\s,]+(?:to|2))?[\s,]+stick\b",
+            r"\b(?:RNAV|RNF|RNAF|R&S)(?:[\s,]+(?:to|2))?[\s,]+(?:stick|stic|sti)\b",
             "RNAV to SSTIK",
             t,
             flags=re.IGNORECASE,
         )
         t = re.sub(r"\b(after|at|cross|direct|to)\s+Archie\b", r"\1 ARCHI", t, flags=re.IGNORECASE)
     elif station == "hnl":
-        t = re.sub(r"\b(?:ACF|VHF|8CF|8T|ATF)\s+(Approach|Departure)\b", r"HCF \1", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(?:ACF|VHF|8CF|8T|ATF|NASA)\s+(Approach|Departure)\b", r"HCF \1", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(via\s+the\s+|direct\s+(?:to\s+)?)pele(\s+(?:3|three))?\b", r"\1PALAY\2", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(after|direct(?:\s+to)?|via|cross|to)\s+opaka\b", r"\1 OPACA", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(depart|after|direct(?:\s+to)?|via|cross|to)\s+bamboo\b", r"\1 BAMBO", t, flags=re.IGNORECASE)
