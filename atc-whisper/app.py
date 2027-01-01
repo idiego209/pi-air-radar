@@ -134,11 +134,29 @@ def _normalize_atc_text(text: str, station: str = "") -> str:
     t = re.sub(r"\bgo\s+round\b", "go around", t, flags=re.IGNORECASE)
     if station == "sfo":
         t = re.sub(r"\b(from|via|on\s+the|to)\s+(?:the\s+)?surfer\b", r"\1 SERFR", t, flags=re.IGNORECASE)
-        t = re.sub(r"\b(from|direct|to)\s+axle\b", r"\1 AXMUL", t, flags=re.IGNORECASE)
-        t = re.sub(r"\bRNAV\s+(?:to|2),?\s*(?:tie[- ]?dye|tide\s+eye|tidi)\b", "RNAV to TIDYE", t, flags=re.IGNORECASE)
-        t = re.sub(r"\bafter\s+Archie\b", "after ARCHI", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(via\s+the|on\s+the)\s+diamond(\s+(?:5|five))?\b", r"\1 DYAMD\2", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(from|direct|to|at)\s+axle\b", r"\1 AXMUL", t, flags=re.IGNORECASE)
+        t = re.sub(
+            r"\b(?:RNAV|RNF|RNAF|R&S)(?:[\s,]+(?:to|2))?[\s,]+(?:tie[- ]?dye|tide\s+eye|tideye|tidye|tidi)\b",
+            "RNAV to TYDYE",
+            t,
+            flags=re.IGNORECASE,
+        )
+        t = re.sub(
+            r"\b(?:RNAV|RNF|RNAF|R&S)(?:[\s,]+(?:to|2))?[\s,]+stick\b",
+            "RNAV to SSTIK",
+            t,
+            flags=re.IGNORECASE,
+        )
+        t = re.sub(r"\b(after|at|cross|direct|to)\s+Archie\b", r"\1 ARCHI", t, flags=re.IGNORECASE)
     elif station == "hnl":
         t = re.sub(r"\b(?:ACF|VHF|8CF|8T|ATF)\s+(Approach|Departure)\b", r"HCF \1", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(via\s+the\s+|direct\s+(?:to\s+)?)pele(\s+(?:3|three))?\b", r"\1PALAY\2", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(after|direct(?:\s+to)?|via|cross|to)\s+opaka\b", r"\1 OPACA", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(depart|after|direct(?:\s+to)?|via|cross|to)\s+bamboo\b", r"\1 BAMBO", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(after|cross|across|direct(?:\s+to)?|via|to)\s+julie\b", r"\1 JULLE", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(direct(?:\s+to)?|heading\s+to|after|cross|via)\s+book\b", r"\1 BOOKE", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(direct(?:\s+to)?|after|cross|at|via)\s+pearlie\b", r"\1 PERLY", t, flags=re.IGNORECASE)
     return t
 
 

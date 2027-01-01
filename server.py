@@ -108,15 +108,24 @@ PRESET_WAYPOINTS = [
     {"code": "AXMUL", "name": "RWY 28R FAF", "lat": 37.5715, "lon": -122.2572, "kind": "fix"},
     {"code": "CEPIN", "name": "RWY 28R IF", "lat": 37.5359, "lon": -122.1729, "kind": "fix"},
     {"code": "MENLO", "name": "Peninsula Arrival Fix", "lat": 37.4637, "lon": -122.1537, "kind": "fix"},
+    {"code": "SIDBY", "name": "RWY 28 Bridge/RNAV Fix", "lat": 37.4507, "lon": -122.1447, "kind": "fix"},
     {"code": "EDDYY", "name": "SERFR Approach Fix", "lat": 37.3749, "lon": -122.1188, "kind": "fix"},
     {"code": "DUMBA", "name": "Dumbarton IAF", "lat": 37.3875, "lon": -122.0156, "kind": "fix"},
     {"code": "ARCHI", "name": "RWY 28R IAF", "lat": 37.4908, "lon": -121.8756, "kind": "fix"},
     {"code": "FAITH", "name": "Down-the-Bay IAF", "lat": 37.4012, "lon": -121.8619, "kind": "fix"},
     {"code": "BERKS", "name": "ALWYS STAR Fix", "lat": 37.8608, "lon": -122.2117, "kind": "fix"},
     {"code": "BDEGA", "name": "BDEGA STAR Fix", "lat": 37.8231, "lon": -122.5922, "kind": "fix"},
+    {"code": "LOZIT", "name": "BDEGA North Arrival Fix", "lat": 37.8993, "lon": -122.6732, "kind": "fix"},
     {"code": "STINS", "name": "Coastal Arrival Fix", "lat": 37.8233, "lon": -122.7567, "kind": "fix"},
+    {"code": "SSTIK", "name": "SSTIK RNAV SID Fix", "lat": 37.6783, "lon": -122.3617, "kind": "fix"},
+    {"code": "TYDYE", "name": "RWY 1R RNAV Dep Fix", "lat": 37.6893, "lon": -122.2689, "kind": "fix"},
     {"code": "TRUKN", "name": "Departure Fix NE", "lat": 37.7176, "lon": -122.2146, "kind": "fix"},
-    {"code": "WESLA", "name": "Departure Fix Bay", "lat": 37.6900, "lon": -122.2683, "kind": "fix"},
+    {"code": "NIITE", "name": "NIITE Night SID Fix", "lat": 37.8452, "lon": -122.3869, "kind": "fix"},
+    {"code": "WESLA", "name": "WESLA RNAV SID Fix", "lat": 37.6644, "lon": -122.4803, "kind": "fix"},
+    {"code": "CORKK", "name": "NW Oceanic Dep Fix", "lat": 37.7336, "lon": -122.4976, "kind": "fix"},
+    {"code": "PORTE", "name": "PORTE Coastal SID Fix", "lat": 37.4898, "lon": -122.4746, "kind": "fix"},
+    {"code": "WAMMY", "name": "West Oceanic Dep Fix", "lat": 37.5411, "lon": -122.7241, "kind": "fix"},
+    {"code": "HADLY", "name": "SW Coastal Dep Fix", "lat": 37.4024, "lon": -122.5756, "kind": "fix"},
     {"code": "BOLDR", "name": "Big Sur STAR Fix", "lat": 37.1708, "lon": -122.0761, "kind": "fix"},
     {"code": "MOVDD", "name": "East Arrival Fix", "lat": 37.6614, "lon": -121.4482, "kind": "fix"},
     # Honolulu (PHNL) VOR/VORTACs
@@ -125,11 +134,19 @@ PRESET_WAYPOINTS = [
     {"code": "LNY", "name": "Lanai VORTAC", "lat": 20.7856, "lon": -156.9514, "kind": "vor"},
     {"code": "LIH", "name": "Lihue VORTAC", "lat": 21.9761, "lon": -159.3389, "kind": "vor"},
     {"code": "SOK", "name": "South Kauai VORTAC", "lat": 21.9000, "lon": -159.5283, "kind": "vor"},
-    # Honolulu (PHNL) approach / arrival / enroute fixes
+    # Honolulu (PHNL) approach / arrival / departure fixes
     {"code": "EWABE", "name": "RWY 08L Outer Marker", "lat": 21.3253, "lon": -158.0489, "kind": "fix"},
     {"code": "SHIGI", "name": "West Airway Fix", "lat": 21.3042, "lon": -158.1715, "kind": "fix"},
+    {"code": "SELIC", "name": "RNAV RWY 08L IF", "lat": 21.3250, "lon": -158.2082, "kind": "fix"},
+    {"code": "PERLY", "name": "ILS RWY 04R FAF", "lat": 21.2685, "lon": -157.9914, "kind": "fix"},
+    {"code": "YEPGU", "name": "ILS RWY 04R IF", "lat": 21.1699, "lon": -158.1307, "kind": "fix"},
+    {"code": "OPIHI", "name": "OPIHI Three SID Fix", "lat": 21.0959, "lon": -158.0040, "kind": "fix"},
     {"code": "ALANA", "name": "South Arrival Fix", "lat": 21.0753, "lon": -157.9391, "kind": "fix"},
     {"code": "BAMBO", "name": "Northeast Fix", "lat": 21.4165, "lon": -157.5100, "kind": "fix"},
+    {"code": "PALAY", "name": "PALAY Three SID Fix", "lat": 21.1058, "lon": -157.5703, "kind": "fix"},
+    {"code": "LOKIE", "name": "Molokai / PALAY Fix", "lat": 21.1240, "lon": -157.3451, "kind": "fix"},
+    {"code": "KAENA", "name": "KAENA STAR Fix NW", "lat": 21.5411, "lon": -158.3628, "kind": "fix"},
+    {"code": "KEOLA", "name": "KEOLA Three SID Fix", "lat": 21.2981, "lon": -158.4905, "kind": "fix"},
     {"code": "BOOKE", "name": "BOOKE Eight STAR", "lat": 21.4631, "lon": -158.4498, "kind": "fix"},
     {"code": "OPACA", "name": "OPACA Four STAR", "lat": 20.9389, "lon": -158.2374, "kind": "fix"},
     {"code": "JULLE", "name": "JULLE Five STAR", "lat": 20.9599, "lon": -157.5765, "kind": "fix"},
@@ -1373,7 +1390,7 @@ class RadarEngine:
             if d <= sp["radius_nm"] * 1.4:
                 airports.append(dict(ap, dist_nm=round(d, 1)))
 
-        wp_limit_nm = max(18.0, sp["radius_nm"] * 2.4) if view_id == "dep" else sp["radius_nm"] * 1.45
+        wp_limit_nm = max(20.0, sp["radius_nm"] * 2.4) if view_id == "dep" else max(45.0, sp["radius_nm"] * 2.2)
         waypoints = []
         for wp in PRESET_WAYPOINTS:
             d = haversine_nm(sp["lat"], sp["lon"], wp["lat"], wp["lon"])

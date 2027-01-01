@@ -462,7 +462,7 @@ def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]], v
     if station_id == "hnl":
         head = (
             "HCF Approach, HCF Departure, Honolulu Tower, PHNL, runway 8L, 8R, 26L, 26R, 4L, 4R, 22L, 22R, "
-            "Reef Runway, Juliet, Kilo. "
+            "Reef Runway, Koko Head, Molokai, EWABE, PERLY, PALAY, KEOLA, KAENA, OPIHI, BOOKE, BAMBO, JULLE, OPACA, ALANA, Juliet, Kilo. "
             "Good morning, radar contact, fly heading, vector visual approach, descend and maintain, climb and maintain, "
             "cross runway, hold short, line up and wait, cleared ILS, cleared to land, cleared for takeoff, "
             "contact tower, wind calm, squawk, flight level 350, 6,000, 16,000, heavy. "
@@ -470,7 +470,7 @@ def build_whisper_prompt(station_id: str, aircraft_list: list[dict[str, Any]], v
     else:
         head = (
             "San Francisco Tower, NorCal Approach, Departure, KSFO, runway 28L, 28R, 10L, 10R, 1L, 1R, 19L, 19R, "
-            "FAITH, CEPIN, MENLO, DUMBA, AXMUL, BERKS, BDEGA, SERFR, ARCHI, TIDYE, TRUKN, Quiet Bridge, RNAV. "
+            "TYDYE, SSTIK, NIITE, PORTE, WESLA, TRUKN, AXMUL, CEPIN, MENLO, DUMBA, ARCHI, FAITH, SERFR, DYAMD, BDEGA, Quiet Bridge, RNAV. "
             "Fly heading, vector visual approach, descend and maintain, climb and maintain, visual separation, "
             "cross runway, hold short, line up and wait, cleared ILS, cleared to land, cleared for takeoff, "
             "contact tower, wind calm, squawk, flight level 350, 6,000, 10,000, heavy. "
