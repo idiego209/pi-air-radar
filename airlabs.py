@@ -70,6 +70,8 @@ AIRLINE_NAMES: dict[str, str] = {
     "QFA": "Qantas",
     "ANZ": "Air New Zealand",
     "FJI": "Fiji Airways",
+    "OAE": "Omni Air International",
+    "ATN": "Air Transport International",
     "PAL": "Philippine Airlines",
     "SJX": "STARLUX Airlines",
     "TZP": "ZIPAIR",

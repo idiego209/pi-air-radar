@@ -61,6 +61,8 @@ AIRLINE_TELEPHONY: dict[str, tuple[str, ...]] = {
     "EJA": ("execjet", "netjets"),
     "LXJ": ("flexjet", "flex jet"),
     "FJI": ("fiji",),
+    "OAE": ("omni air", "omni"),
+    "ATN": ("air transport",),
     "RCH": ("reach",),
     "CNV": ("navy",),
     "SAM": ("air force",),
@@ -450,6 +452,8 @@ DISPLAY_AIRLINE_NAME: dict[str, str] = {
     "EJA": "ExecJet",
     "LXJ": "Flexjet",
     "FJI": "Fiji",
+    "OAE": "Omni Air",
+    "ATN": "Air Transport",
 }
 
 

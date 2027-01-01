@@ -37,6 +37,8 @@ HEAVY_INTL_PREFIXES = {
     "KAL": "Korean Air",
     "AAR": "Asiana",
     "FJI": "Fiji Airways",
+    "OAE": "Omni Air",
+    "ATN": "Air Transport",
     "FDX": "FedEx",
     "UPS": "UPS",
     "GTI": "Atlas Air",
